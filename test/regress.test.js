@@ -108,7 +108,8 @@ try {
   ok('T-REG-CONSENT-1 条款指纹位数与实际一致（前 8 位）', /sha256 前 8 位/.test(TERMS));
   const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'galamoth-home-'));
   ({ d } = mkRepo({ 'sub/A.java': 'public class A {}\n' }));
-  const noTermsEnv = { USERPROFILE: fakeHome, GALAMOTH_ACCEPT_TERMS: null };
+  // os.homedir() 在 POSIX 读 HOME、Windows 读 USERPROFILE；两者都要隔离，避免 CI runner 的全局同意记录污染测试
+  const noTermsEnv = { HOME: fakeHome, USERPROFILE: fakeHome, GALAMOTH_ACCEPT_TERMS: null };
   r = call(['scan', '--json'], d, noTermsEnv);
   ok('T-REG-CONSENT-2 无同意记录且无 --accept-terms → exit 28', r.status === 28, 'exit=' + r.status);
   r = call(['scan', 'sub', '--accept-terms', '--json'], d, noTermsEnv);
