@@ -14,6 +14,7 @@
 - 测试命令安全边界按三层落地规划：policy 白名单与禁改测试（已实现）→ 生产接入独立 CI job 且无长期 secret → Linux 可选 `bwrap`/gVisor；文档声明 Windows/macOS 为降级模式。
 - CFD 历史验证 PR #1/#2 按 ADR-017/ADR-020 关闭不合并（`state_reason=not_planned`，保留审计评论与分支），PR #5 独立处置；文档同步 `DECISIONS.md`、`ROADMAP.md`、`PROGRESS.md`、`README.md`、PRD §16。
 - 种子测试 `test/run.js:T-FIX-1` 断言从 `bin.galamoth` 改为 `bin.patchgate`；本地全量 `npm test` 通过（`run` 124/0、`patchgate` 181/0），远端 Ubuntu CI run `52974687932` **success**（commit `a8e115e`）。
+- CI 发布通道就绪（commit `05c89d6`、tag `v0.1.0`）：`.github/workflows/publish.yml` 增加 npm 11.5.1+（支持 `--provenance`）与 `NPM_TOKEN` 缺失时的显式跳过保护；手动触发 run `52980120240` **success**（校验版本一致性、`npm test`、`npm pack --dry-run` 全过，因 secret 未配置而跳过 publish）。注：首次推送 tag 时 GitHub 未自动触发该新增 workflow，配置 secret 后需在 Actions → publish → Run workflow 手动执行一次以完成首次发布。
 
 ### findings 来源契约（ROADMAP 近期项 3，ADR-019）
 - 新增 `src/patchgate/findings.js` 与 CLI `patchgate findings check|to-manifest <file>`：自动识别 SARIF 2.1.0、Semgrep / Gitleaks / Trivy / OSV 原生 JSON 与 PatchGate manifest，输出目标数/阻断数/规则清单/严重度分布；支持 `--format`、`--min-severity`、`--json`、`--out`。
