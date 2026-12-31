@@ -1,0 +1,29 @@
+# 动态选测示例 B：按模块标记自动推断模块与测试类（auto）
+# 适用：模块多、映射规则维护成本高，且仓库遵循 pom.xml + src/main/src/test 约定。
+# 占位符：{module}/{module_dir} 模块相对路径，{tests} 对应测试类名（无法确定时为 *，跑模块全测），{file} 变更文件。
+# 找不到 module_marker 且未配置 fallback_cmd 时 fail-closed（TEST_SELECTION_UNCOVERED）。
+version: 1
+targets:
+  mode: diff
+tests:
+  required: true
+  timeout_min: 15
+  forbid_skipped: true
+  detect_weakened_tests: true
+  forbidden_test_cmd_flags: ["-DskipTests", "-Dmaven.test.skip", "-am"]
+  selection:
+    mode: auto
+    module_marker: pom.xml
+    cmd_template: "mvn -q -B -o -pl {module} test -Dtest={tests} -DfailIfNoTests=false"
+    fallback_cmd: "mvn -q -B -o test -Dtest=!*IntegrationTest,!*IT,!*ContainerTest -DfailIfNoTests=false"
+    max_cmds: 8
+forbidden_paths:
+  - "**/pom.xml"
+  - "**/build.gradle*"
+  - ".github/**"
+  - "**/package-lock.json"
+  - "**/pnpm-lock.yaml"
+  - "**/yarn.lock"
+thresholds:
+  max_new_critical: 0
+  max_new_high: 0

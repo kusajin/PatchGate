@@ -1,0 +1,17 @@
+{
+  "$schema": "galamoth/rule-schema/v0.1",
+  "description": "单条规则的统一字段。axis_scope 枚举必须等于目录名，加载器零特判。",
+  "axis_scope_enum": ["common", "lang", "special", "scenario"],
+  "rule_fields": {
+    "id": "string, 全局唯一 ruleId",
+    "axis_scope": "common|lang|special|scenario （= 所在目录名）",
+    "langs": "string[]，仅 axis_scope=lang 时有意义，如 [\"java\"]；common 为 []",
+    "pattern": "string，JS 正则源码（不加 // 定界）",
+    "file_glob": "string[]，只对匹配文件生效，如 [\"**/*.java\"]",
+    "base_disposition": "LEAK|CVE_DEPENDENCY|SUPPRESSED|STYLE|FIXABLE_CANDIDATE|NO_RED_BASELINE|FLAKY_BASELINE",
+    "severity": "HIGH|MED|LOW",
+    "autofix": "bool，v0.1 恒 false",
+    "scenario_override": "可选，[{glob, disposition, context}]，数组顺序首命中即停，覆盖 base_disposition"
+  },
+  "override_precedence": "scenario_override（首命中即停） > base_disposition"
+}

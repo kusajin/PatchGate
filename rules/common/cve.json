@@ -1,0 +1,25 @@
+{
+  "axis_scope": "common",
+  "description": "v0.1 = 内置静态 CVE 小表；v0.2 换 Trivy。超 snapshot-date 90 天自动降级 WARN。",
+  "snapshot-date": "2026-12-28",
+  "stale_after_days": 90,
+  "rules": [
+    {
+      "id": "cve-dependency",
+      "pattern": "__cve_table_lookup__",
+      "file_glob": ["**/pom.xml", "**/build.gradle", "**/package.json", "**/requirements.txt", "**/go.mod"],
+      "base_disposition": "CVE_DEPENDENCY",
+      "severity": "HIGH",
+      "autofix": false,
+      "scenario_override": []
+    }
+  ],
+  "cve_table": [
+    { "ecosystem": "maven", "artifact": "org.apache.logging.log4j:log4j-core", "vulnerable_below": "2.17.1", "cve": "CVE-2021-44228", "note": "Log4Shell RCE" },
+    { "ecosystem": "maven", "artifact": "com.fasterxml.jackson.core:jackson-databind", "vulnerable_below": "2.13.4.2", "cve": "CVE-2022-42003", "note": "DoS" },
+    { "ecosystem": "maven", "artifact": "commons-collections:commons-collections", "vulnerable_below": "3.2.2", "cve": "CVE-2015-6420", "note": "反序列化RCE" },
+    { "ecosystem": "maven", "artifact": "org.springframework:spring-core", "vulnerable_below": "5.3.18", "cve": "CVE-2022-22965", "note": "Spring4Shell" },
+    { "ecosystem": "npm", "artifact": "lodash", "vulnerable_below": "4.17.21", "cve": "CVE-2021-23337", "note": "命令注入" },
+    { "ecosystem": "npm", "artifact": "minimist", "vulnerable_below": "1.2.6", "cve": "CVE-2021-44906", "note": "原型污染" }
+  ]
+}

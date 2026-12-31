@@ -1,0 +1,34 @@
+version: 1
+
+# PR 门禁示例（diff 模式）：无需预先给定目标 finding，
+# 对任意 PR diff 校验「不引入新增 High/Critical + 测试通过 + 无策略违规」。
+targets:
+  mode: diff
+
+scanners:
+  - id: galamoth-scan
+
+tests:
+  required: true
+  timeout_min: 10
+  # 填入本项目的 scoped 测试命令（禁止 -DskipTests / -am 等绕过标志）；
+  # 需确保 workflow 已配置对应工具链（如 Java 项目 setup-java 固定 JDK 版本，避免默认 JDK 破坏 Lombok 注解处理）：
+  cmd: "mvn -B -pl <affected-module> test -Dtest=<ScopedTest> -DfailIfNoTests=false"
+  forbid_skipped: true
+  forbid_modify_existing_tests: true
+  forbidden_test_cmd_flags: ["-DskipTests", "-Dmaven.test.skip", "-am"]
+
+forbidden_paths:
+  - "**/pom.xml"
+  - "**/build.gradle*"
+  - ".github/**"
+  - "**/package-lock.json"
+  - "**/pnpm-lock.yaml"
+  - "**/yarn.lock"
+
+thresholds:
+  max_new_critical: 0
+  max_new_high: 0
+
+rollback:
+  mode: auto

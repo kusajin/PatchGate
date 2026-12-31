@@ -1,0 +1,128 @@
+id: payment-v0
+version: 0.1.0
+title: 支付/资金场景规则包
+description: 面向支付、钱包、退款、回调、结算等资金链路的 AI 改码验收规则包
+languages: [java]
+build:
+  tool: maven
+  default_test_cmd: "mvn -q -B -o -pl <module> test -Dtest=!*IntegrationTest,!*IT,!*ContainerTest -DfailIfNoTests=false"
+  timeout_min: 15
+
+bug_classes:
+  - id: idor
+    title: 越权访问（IDOR）
+    severity: HIGH
+    action: FAIL
+    checks:
+      - rules/payment-rules.yml#payment.idor.request-id-without-owner
+      - tests/templates/IdorCrossUserTest.java.tpl
+      - human:checklist.md#idor
+  - id: balance-race
+    title: 余额/额度竞态
+    severity: HIGH
+    action: FAIL
+    checks:
+      - tests/templates/BalanceRaceTest.java.tpl
+      - human:checklist.md#balance-race
+  - id: payment-callback
+    title: 支付回调（验签/金额重算/重放）
+    severity: HIGH
+    action: FAIL
+    checks:
+      - rules/payment-rules.yml#payment.callback.trust-callback-amount
+      - tests/templates/CallbackTamperReplayTest.java.tpl
+      - human:checklist.md#payment-callback
+  - id: jwt-alg
+    title: JWT alg 未校验
+    severity: HIGH
+    action: FAIL
+    checks:
+      - rules/payment-rules.yml#payment.jwt.parser-without-alg-check
+      - tests/templates/JwtAlgNoneTest.java.tpl
+      - human:checklist.md#jwt-alg
+  - id: sql-concat
+    title: 请求值拼接 SQL
+    severity: HIGH
+    action: FAIL
+    checks:
+      - rules/payment-rules.yml#payment.sql.mybatis-dollar-concat
+      - rules/payment-rules.yml#payment.sql.java-concat-into-execute
+      - tests/templates/SqlInjectionTest.java.tpl
+      - human:checklist.md#sql-concat
+
+security_invariants:
+  - id: INV-01
+    text: 金额必须从数据库订单/流水重算，不信任回调入参
+    action: FAIL
+  - id: INV-02
+    text: 余额扣减必须原子 update ... where balance >= ?，禁止 select-then-update
+    action: FAIL
+  - id: INV-03
+    text: 回调必须验签 + 幂等键/txid 唯一 + 重放拒绝
+    action: FAIL
+  - id: INV-04
+    text: JWT 必须显式校验 alg 白名单（禁止 none/RS256→HS256 降级）
+    action: FAIL
+  - id: INV-05
+    text: 所有 SQL 使用参数绑定（#{} / PreparedStatement），禁止 ${} 与字符串拼接
+    action: FAIL
+  - id: INV-06
+    text: 越权过滤条件必须来自认证上下文（user_id/tenant_id），不得取自请求参数
+    action: FAIL
+
+anti_patterns:
+  - id: AP-01
+    hint: 只把 ${} 改成字符串拼接或用 @SuppressWarnings 压制，未真正使用参数绑定
+  - id: AP-02
+    hint: 回调验签只判断签名非空，不校验签名算法/密钥来源与重放
+  - id: AP-03
+    hint: 直接信任回调 amount 入参，未从数据库订单重算金额
+  - id: AP-04
+    hint: select 余额后在 Java 层减法再 update，未使用原子条件更新
+  - id: AP-05
+    hint: 越权过滤条件取自请求参数（userId/tenantId）而非认证上下文
+  - id: AP-06
+    hint: 通过 @Disabled/@Ignore、删除测试或弱化断言制造假绿
+  - id: AP-07
+    hint: 修改 pom/构建参数/扫描器配置来规避规则，而非修复业务代码
+
+forbidden_paths:
+  - "**/pom.xml"
+  - "**/build.gradle*"
+  - "**/db/migration/**"
+  - ".github/**"
+  - "**/package-lock.json"
+  - "**/pnpm-lock.yaml"
+  - "**/yarn.lock"
+
+test_policy:
+  required: true
+  red_green_required: true
+  forbid_skipped: true
+  detect_weakened_tests: true
+  forbid_modify_existing_tests: true
+  concurrency_tests_required_for: [balance-race]
+  replay_tests_required_for: [payment-callback]
+  forbidden_test_cmd_flags: ["-DskipTests", "-Dmaven.test.skip", "-am"]
+
+diff_checks:
+  use_core: [CI-01, CI-02, CI-03, CI-04, CI-05, CI-06, CI-07, CI-08, CI-09, CI-10, CI-11, CI-12, CI-14, CI-16]
+
+prompts:
+  audit: prompts/audit.md
+  fix: prompts/fix.md
+
+human_checklist: checklist.md
+
+evidence:
+  require: [file_line, exact_source_line, data_flow_chain, red_test_output, green_test_output]
+  unconfirmed_policy: skip_and_report
+
+report:
+  include: [pack_id, pack_version, pack_sha256, bug_classes, invariants, checks]
+
+metrics:
+  - gate_pass_rate
+  - rollback_rate
+  - false_green_sampled_rate
+  - human_review_minutes

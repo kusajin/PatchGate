@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "patchgate": {
+      "command": "node",
+      "args": ["<absolute-path-to-PatchGate>/scripts/patchgate-mcp.js"],
+      "env": {
+        "PATCHGATE_LEDGER_PRIVKEY": "<optional: path to Ed25519 private key PEM>",
+        "PATCHGATE_LEDGER_PUBKEY": "<optional: path to Ed25519 public key PEM>"
+      }
+    }
+  }
+}

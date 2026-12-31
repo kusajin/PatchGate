@@ -1,0 +1,36 @@
+# PatchGate 示例策略（支付场景）
+version: 1
+pack: payment-v0
+
+targets:
+  source: manifest
+  require_preexisting: true
+
+scanners:
+  - id: galamoth-scan
+
+tests:
+  required: true
+  cmd: "mvn -q -B -o -pl cfd-services/payment-service test -Dtest=!*IntegrationTest,!*IT,!*ContainerTest -DfailIfNoTests=false"
+  timeout_min: 15
+  forbid_skipped: true
+  detect_weakened_tests: true
+  red_green_required: true
+  forbid_modify_existing_tests: true
+  forbidden_test_cmd_flags: ["-DskipTests", "-Dmaven.test.skip", "-am"]
+
+forbidden_paths:
+  - "**/pom.xml"
+  - "**/build.gradle*"
+  - "**/db/migration/**"
+  - ".github/**"
+  - "**/package-lock.json"
+  - "**/pnpm-lock.yaml"
+  - "**/yarn.lock"
+
+thresholds:
+  max_new_critical: 0
+  max_new_high: 0
+
+rollback:
+  mode: auto

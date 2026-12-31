@@ -1,0 +1,139 @@
+# PatchGate 决策记录（DECISIONS / ADR）
+
+- 更新：2026-12-31
+- 用途：记录已经做过的关键技术/产品决策及其理由，避免后人重复争论。新决策按模板追加，**不改写旧记录**（若推翻旧决策，新增一条并标注「supersedes ADR-xxx」）。
+
+## 模板
+
+```
+### ADR-xxx 标题
+- 日期 / 状态：Accepted / Superseded / Deprecated
+- 背景：当时面临的问题或约束
+- 决策：选择了什么
+- 理由：为什么这样选
+- 影响：带来的代价/后续约束
+```
+
+---
+
+### ADR-001 用 Node 纯 JS（暂不迁 TypeScript）
+- 日期：2026-12-30 / 状态：Accepted
+- 背景：PRD §18 原建议 MVP 用 TypeScript；实际实现全程用 Node 纯 JS。
+- 决策：继续 Node 纯 JS，可选 JSDoc + `// @ts-check`；TS 迁移延后。
+- 理由：现有 galamoth 全是 JS/Node，团队熟悉；零依赖、`npx` 零安装；当前代码规模与维护者数量下，TS 的类型收益不足以抵消迁移成本。
+- 影响：类型安全靠测试 + 运行时 schema 校验兜底；待维护者数量、SDK 发布、代码规模或 GUI/IDE 需求出现时再评估迁移。
+
+### ADR-002 台账用 HMAC-SHA256 对称签名（非 Ed25519）
+- 日期：2026-12-30 / 状态：Superseded by ADR-014（HMAC 作为向后兼容选项保留）
+- 背景：需要防篡改的审计台账，签名算法有对称/非对称可选。
+- 决策：JSONL 哈希链 + 可选 HMAC-SHA256 签名（`PATCHGATE_LEDGER_KEY` 或 `policy.ledger.sign_key_env`）。
+- 理由：实现简单、零额外依赖、单团队内验签足够；密钥不入 policy/报告/台账。
+- 影响：HMAC 需要共享密钥，跨组织多方验签不便；后续由 ADR-014 补 Ed25519 非对称签名。
+
+### ADR-003 隔离 git worktree，取代修补旧 runner
+- 日期：2026-12-30 / 状态：Accepted
+- 背景：旧 CFD runner 存在雷B（测试命令 `-am`）、雷C（改完不提交 / 失败不回滚 / 成功不提交）。
+- 决策：不修旧 runner，改为在隔离 `git worktree` 内应用补丁、候选提交、运行门禁，失败直接销毁 worktree，原仓库零改动。
+- 理由：隔离从根上消除「脏工作区/未提交/回滚不干净」一类问题，比逐条修补 runner 更可靠。
+- 影响：需要 git 可用；每次运行有 worktree 创建/清理开销。
+
+### ADR-004 `targets.mode: diff` 允许无预设目标
+- 日期：2026-12-30 / 状态：Accepted
+- 背景：真实 PR 往往没有「预先存在的目标 finding」，但需要门禁「不引入新增高危 + 测试通过 + 无策略违规」。
+- 决策：新增 `targets.mode: diff`，省略 `--targets/--findings` 时允许运行，PASS 原因明确标注 diff 模式；显式提供目标时仍执行补丁前命中校验（`INVALID_TARGET(5)` 不放松）。
+- 理由：让任意 PR 都能接入门禁，同时不削弱 resolve 模式的防假绿。
+- 影响：diff 模式**不证明修对了缺陷**，只证明未引入新债；合并前仍需人审。
+
+### ADR-005 `rules.lock` 哈希前做换行归一化
+- 日期：2026-12-30 / 状态：Accepted
+- 背景：Windows(CRLF) 生成的 `rules/_meta/rules.lock` 在 Linux runner 上判 `RULES_TAMPERED(24)`，导致真实 CI 失败。
+- 决策：`src/g0.js` 的 `hashRulesDir` 在哈希前把 `\r\n` 归一化为 `\n`，并重生成 lock（`sha256:902c325fac077d2f`）。
+- 理由：规则文件内容不应因操作系统换行差异被判篡改。
+- 影响：lock 摘要与平台无关；修改规则文件内容仍需重生成 lock。
+
+### ADR-006 误报治理用「过滤 + 显式抑制 + advisory」，不静默忽略
+- 日期：2026-12-30 / 状态：Accepted
+- 背景：内置 `secret-entropy` 对代码片段/中文自然语言/占位符误报，vendored 文本触发 `secret-hardcoded`。
+- 决策：① 启发式层加代码片段/中文/占位符过滤与多字面量正确扫描；② policy 新增 `suppressions[]`（ruleId/file glob + reason/expires）；③ `scanners[].mode: advisory` 允许降级非阻断。
+- 理由：误报会拖垮门禁信任；但抑制必须**留痕**（报告 `suppressed` + Markdown），不允许运行时静默忽略。
+- 影响：`suppressions` 需随 PR 评审；advisory 只影响阻断语义，不影响报告可见性。
+
+### ADR-007 复合 action 在 FAIL 路径下必须保留真实退出码并发布反馈
+- 日期：2026-12-30 / 状态：Accepted
+- 背景：PR #3 违规探针暴露两个 FAIL 路径缺陷：`pr-summary.js` 对 FAIL 返回 3 导致后续 status/评论被跳过；GitHub composite bash 默认 `-e` 使真实 exit 7 被降级为 3。
+- 决策：`node "$PG_SUMMARY" ... || true` 容忍其退出码；门禁调用前后 `set +e` / `set -e` 并显式 `exit 0`，由最终步骤按 `exit.txt` 强制真实退出码。
+- 理由：FAIL 路径必须既发反馈（评论 + status）又保留真实退出码，否则门禁形同虚设或无法定位。
+- 影响：composite action 逻辑变复杂，已加回归断言覆盖。
+
+### ADR-008 测试失败诊断写入报告并脱敏
+- 日期：2026-12-30 / 状态：Accepted
+- 背景：远端测试失败时报告只有「测试失败（exit=1）」，无法定位（曾因 JDK 未固定导致 Lombok 注解处理失效）。
+- 决策：`gate.js` 写 `tests.output_tail`（末尾 4000 字符，`redactDeep` 指纹化）；`pr-summary.js` 折叠展示末尾 1800 字符（再 `redactString`）；`redact.js` 新增规则 5 处理含符号高熵 token。
+- 理由：没有诊断输出的失败等于不可修；同时日志回显可能含密钥，必须脱敏。
+- 影响：报告体积略增；脱敏规则需随新凭据形态维护。
+
+### ADR-009 PR 门禁固定 JDK 17 工具链
+- 日期：2026-12-30 / 状态：Accepted
+- 背景：ubuntu-latest 默认 JDK 破坏 Lombok 注解处理，Maven 编译 `cannot find symbol: getOccurredAt()`。
+- 决策：在 `.github/workflows/patchgate-pr.yml` 与 `ci/github-actions/example-pr-gate.yml` 加 `actions/setup-java@v4`（Temurin 17 + `cache: maven`）。
+- 理由：与 CFD 自身 CI 的 `JAVA_VERSION=17` 对齐，避免 runner 默认工具链漂移。
+- 影响：接入其他 Java 项目需按项目实际 JDK 版本调整。
+
+### ADR-010 门禁范围不含自研扫描引擎与 AI 编码
+- 日期：2026-12-30 / 状态：Accepted
+- 背景：产品边界讨论中容易把 PatchGate 做成「扫描器 + 修复器 + 门禁」大杂烩。
+- 决策：PatchGate 只做**独立验收门**；扫描降级为内置 adapter + 外部 SARIF 适配；`fixer`/`sqlrewrite` 冻结，不进 gate 核心；不做 AI 编码。
+- 理由：聚焦「不信任 AI 修改、只信任验证结果」的差异化定位；避免与成熟扫描器正面竞争。
+- 影响：检测能力依赖外部扫描器（semgrep/gitleaks/trivy/osv）或内置基础规则；修复由任意 AI 代理完成。
+
+### ADR-011 提准闭环采用有界重试 + 熔断
+- 日期：2026-12-30 / 状态：Accepted
+- 背景：AI 修复可能一轮不成，需要反馈重试，但无界重试会烧钱/放大风险。
+- 决策：`patchgate loop` 做有界重试（`--max-rounds`），R1 给证据 brief、R2..Rn 给结构化诊断；重复签名触发 `CIRCUIT_BREAKER` 早停，不可重试原因码早停；每轮写同一哈希链台账并附 `loop_id`/`round`。
+- 理由：把「失败 → 可执行反馈 → 再试」变成可控闭环，同时防止死循环。
+- 影响：需要 `--fix-cmd` 适配任意 AI 代理；台账可按 `loop_id` 聚合统计 `first_pass_rate` / `r2_uplift`。
+
+### ADR-012 外部扫描器 fail-closed
+- 日期：2026-12-30 / 状态：Accepted
+- 背景：外部扫描器可能未安装/超时/输出损坏。
+- 决策：命令失败/超时一律 `ENV_UNAVAILABLE(2)`，绝不视为「无发现」。
+- 理由：门禁的可信度来自「不确定即失败」，不能把环境问题当通过。
+- 影响：CI 需保证扫描器已安装；本地开发可能因缺工具而失败（这是预期行为）。
+
+### ADR-013 A/B 基准用同一补丁双跑，解耦模型随机性
+- 日期：2026-12-30 / 状态：Accepted
+- 背景：要证明「门禁比朴素直合更准」，但 AI 每次生成不同补丁，直接比通过率不严谨。
+- 决策：`patchgate bench` 对**同一份补丁**分别跑「朴素直接合入」与「PatchGate 完整验收」两臂，输出 `false_green_blocked` / `false_reject` / `gate_interception_rate`。
+- 理由：控制变量，才能量化门禁的边际价值。
+- 影响：需要预先准备补丁或用 `fix_cmd` 现场生成；当前样本量小（3 缺陷 × 3 变体），大样本基准在 ROADMAP 中期项。
+
+### ADR-014 台账增加 Ed25519 非对称签名（兼容既有 HMAC 链）
+- 日期：2026-12-31 / 状态：Accepted（supersedes ADR-002 的「仅 HMAC」约束）
+- 背景：HMAC 对称签名要求签名方与验签方共享密钥，跨组织/多方验签与「不可抵赖证据链」场景不合适。
+- 决策：
+  - `patchgate ledger keygen` 生成 Ed25519 PEM 私钥（0600）/公钥（0644）及公钥指纹。
+  - 签名优先级：设置 `PATCHGATE_LEDGER_PRIVKEY`（PEM 内容或文件路径）→ `sig_alg: ed25519`；否则 `PATCHGATE_LEDGER_KEY` → `sig_alg: hmac-sha256`。私钥不入 policy/报告/台账。
+  - 验签支持 `--public-key <file|pem>` / `--pubkey-env NAME`（默认 `PATCHGATE_LEDGER_PUBKEY`）与 `--key-env`，同一台账可混合两种算法（迁移期）；对有签名记录缺对应验签材料按 fail-closed 报错。
+- 理由：Node 内置 `crypto` 原生支持 Ed25519，零新增依赖；签名方私有私钥、验签方只需公钥；保留 HMAC 以兼容历史台账。
+- 影响：`sig_alg` 成为台账签名算法契约的一部分；`requireSignatures` 现在同时覆盖两种算法；跨组织验签可直接分发公钥文件与指纹。
+
+### ADR-015 MCP 工具集不包含任意修复/命令执行入口
+- 日期：2026-12-31 / 状态：Accepted
+- 背景：MCP 让 AI 代理直接调用 PatchGate，若暴露 `--fix-cmd` 或任意 shell 执行，代理可绕过策略边界。
+- 决策：MCP 服务端只暴露 6 个确定性工具（`policy_check`、`brief`、`run`、`diagnose`、`ledger_stats`、`version`）；`run` 仅执行受信任 `policy.yml` 中配置的 `tests.cmd`，不提供 `--fix-cmd`；不监听网络端口，仅 stdio JSON-RPC。
+- 理由：把 MCP 定位为「前置自检 + 证据/诊断获取」，修复仍由外部代理完成，验收权始终在门禁；避免代理通过 MCP 提权。
+- 影响：`policy.yml` 属于受信任配置，需在 CI/人审侧锁定 policy sha256，禁止 AI 修改策略文件来凑绿。
+
+### ADR-016 变异测试采用跨语言轻量文本级基线，而非直接绑定 PIT
+- 日期：2026-12-31 / 状态：Accepted
+- 背景：PRD §26.1 要求「变异测试反假测试」，但 PatchGate 是跨语言门禁，不能假定 Java 字节码工具（PIT）可用。
+- 决策：`src/patchgate/mutation.js` 只对补丁新增的非测试代码行做 6 类字符串外语义变异（AND_OR / EQ_NE / RELATIONAL / BOOL_LITERAL / ARITHMETIC / NUMERIC_CONSTANT），复用选测命令在隔离 worktree 逐个验证，输出 `test effectiveness score`；默认关闭，通过 `tests.mutation`（`enforce|advisory`、`min_score`、`max_mutants`）启用。
+- 理由：零依赖、跨语言、与现有隔离/选测/红→绿机制无缝叠加；先提供低成本基线，再按真实数据决定是否接 PIT。
+- 影响：变异覆盖有限（等价变异体可能存活），初期建议 advisory 采集数据；开启后门禁耗时随 `max_mutants` 线性增加。
+
+### ADR-017 PatchGate 独立成新仓库，不合并进 CFD
+- 日期：2026-12-31 / 状态：Accepted（用户明确决策）
+- 背景：此前在 `kusajin/CFD` 建了 PR #1/#2/#3/#4 用于真实远端验证，其中 vendored `tools/patchgate/` 与 workflow 引发「是否合并进 CFD」的问题。
+- 决策：**PatchGate 将拥有独立新仓库；不把 PatchGate 合并到 CFD 仓库。** CFD 上的 PR 仅作为验证记录，后续处置（关闭/删除分支/vendored 副本）单独决策。
+- 理由：PatchGate 是模型无关的通用验收门，与 CFD 业务仓库生命周期解耦；避免 vendored 副本与上游代码漂移。
+- 影响：新仓库需要独立版本、许可证、README/文档入口与 CI；CFD 侧若要继续使用门禁，应以外部依赖/独立 action 引用新仓库，而非 vendoring。

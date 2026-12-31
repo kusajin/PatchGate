@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Runtime / local artifacts
+.patchgate/
+out/
+*.log
+*.tmp
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local verification / workbuddy state (never publish)
+.galamoth/
+.workbuddy/
+.workbuddy-ai/
+.backup/
+
+# Generated reports and ledgers (keep templates only)
+reports/*.json
+reports/*.jsonl
+reports/*.md
+!reports/.gitkeep
+!reports/ci-trial-report.md
+fixtures/*
+!fixtures/.gitkeep

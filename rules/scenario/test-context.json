@@ -1,0 +1,20 @@
+{
+  "axis_scope": "scenario",
+  "description": "业务场景轴：同一命中在不同位置归宿/阻断不同。scenario_override 首命中即停，覆盖 base_disposition。v0.1 只落 test-context 一条，其余推 W2。",
+  "rules": [
+    {
+      "id": "scenario-test-context",
+      "pattern": "__scenario_marker__",
+      "file_glob": ["**/*"],
+      "base_disposition": "NO_RED_BASELINE",
+      "severity": "LOW",
+      "scenario_override": [
+        { "glob": "**/src/test/**", "context": "test", "downgrade_blocking_to": "WARN" },
+        { "glob": "**/*Test.java", "context": "test", "downgrade_blocking_to": "WARN" },
+        { "glob": "**/*Spec.java", "context": "test", "downgrade_blocking_to": "WARN" },
+        { "glob": "**/generated/**", "context": "generated", "disposition": "SUPPRESSED" },
+        { "glob": "**/*_pb2.py", "context": "generated", "disposition": "SUPPRESSED" }
+      ]
+    }
+  ]
+}

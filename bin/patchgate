@@ -1,0 +1,458 @@
+#!/usr/bin/env node
+'use strict';
+const path = require('path');
+const fs = require('fs');
+const pkg = require('../package.json');
+const { runGate } = require('../src/patchgate/gate');
+const { loadPolicy, resolvePolicyPath } = require('../src/patchgate/policy');
+const { validatePack, resolvePackDir, loadPack, mergePackIntoPolicy } = require('../src/patchgate/pack');
+const { parseTargetsArg, loadTargetsFromFile } = require('../src/patchgate/targets');
+const { queryLedger, verifyLedger, statsLedger, readLabels, writeLabel, generateKeypair } = require('../src/patchgate/ledger');
+const { buildBrief, renderBriefMarkdown, loadFindings } = require('../src/patchgate/brief');
+const { buildDiagnostics, renderDiagnosticsMarkdown } = require('../src/patchgate/diagnostics');
+const { runLoop } = require('../src/patchgate/loop');
+const { runBenchmark } = require('../src/patchgate/bench');
+const { runCross } = require('../src/patchgate/cross');
+
+function usage() {
+  return `patchgate ${pkg.version} —— AI 改码独立验收门
+
+用法:
+  patchgate run --patch <fix.diff> --policy <patchgate.yml> [选项]
+  patchgate policy check <patchgate.yml>
+  patchgate policy schema
+  patchgate pack validate <packs/<id>>
+  patchgate ledger list <ledger.jsonl> [--target <id>] [--verdict PASS|FAIL] [--since <ISO>] [--until <ISO>] [--model <name>] [--loop-id <id>] [--check <code>] [--json]
+  patchgate ledger stats <ledger.jsonl> [--target <id>] [--since <ISO>] [--until <ISO>] [--model <name>] [--json]
+  patchgate ledger verify <ledger.jsonl> [--key-env PATCHGATE_LEDGER_KEY] [--public-key <file|pem>]
+                 [--pubkey-env PATCHGATE_LEDGER_PUBKEY] [--require-signatures]
+  patchgate ledger keygen [--out <dir>] [--json]
+  patchgate ledger label <ledger.jsonl> --run-id <id> (--false-positive|--true-positive) [--reason <text>]
+  patchgate ledger observe <ledger.jsonl> [--since <ISO>] [--until <ISO>] [--mr <id>] [--out <report.md>] [--json]
+  patchgate brief [--repo <dir>] [--policy <file>] [--findings <file>] [--targets <csv>] [--out <brief.md>] [--json]
+  patchgate diagnose <report.json> [--previous-patch <diff>] [--json]
+  patchgate loop --fix-cmd <cmd> [--repo <dir>] [--policy <file>] [--findings <file>] [--targets <csv>]
+                 [--max-rounds <n>] [--out-dir <dir>] [--ledger <file>] [--model <name>] [--json] [--events]
+  patchgate bench --cases <cases.json|yml> [--repo <dir>] [--policy <file>] [--fix-cmd <cmd>]
+                 [--out-dir <dir>] [--no-enhance] [--model <name>] [--json] [--events]
+  patchgate cross --spec <cross.json|yml> [--out-dir <dir>] [--ledger <file>] [--mr <id>]
+                 [--timeout-min <n>] [--strict] [--no-enhance] [--json] [--events]
+  patchgate version | help
+
+run 选项:
+  --repo <dir>          目标仓库（默认当前目录）
+  --patch <file>        必填：unified diff（git diff 输出）
+  --policy <file>       策略文件（默认 <repo>/patchgate.yml）
+  --findings <file>     目标 finding：SARIF 2.1.0 或 manifest JSON
+  --targets <csv>       目标 finding：ruleId@file,ruleId2@file2
+                        （policy.targets.mode=diff 时可省略，按「无新增高危 + 测试 + 策略」判定）
+  --report <path>       写报告（.json → 同时写同名 .md；或目录）
+  --ledger <file>       写追加式 JSONL 审计台账（或由 policy.ledger.path 指定）；
+                        设置 PATCHGATE_LEDGER_PRIVKEY（PEM 内容或路径）自动 Ed25519 签名；
+                        否则设置 PATCHGATE_LEDGER_KEY（或 policy.ledger.sign_key_env）自动 HMAC-SHA256 签名
+  --base <ref>          补丁基线（默认 HEAD）
+  --mr <id>             MR/PR 标识（也可设 PATCHGATE_MR_ID；写入台账便于多日观测）
+  --no-enhance          关闭内置扫描增强通道
+  --json                输出 report JSON（默认输出 Markdown）
+  --events              把阶段事件以 NDJSON 打到 stderr
+
+退出码:
+  0 PASS · 1 目标仍阻断 · 2 测试环境不可用 · 3 输入/策略错误 · 4 测试失败
+  5 无效目标（空/补丁前未命中） · 6 补丁失败 · 7 策略违规（防乱改/新增高危）
+  8 回滚失败
+`;
+}
+
+function parseArgs(argv) {
+  const a = { _: [], repo: process.cwd(), base: 'HEAD' };
+  for (let i = 2; i < argv.length; i++) {
+    const x = argv[i];
+    if (x === '--json') a.json = true;
+    else if (x === '--require-signatures') a.requireSignatures = true;
+    else if (x === '--key-env') a.keyEnv = argv[++i];
+    else if (x.startsWith('--key-env=')) a.keyEnv = x.slice(9);
+    else if (x === '--pubkey-env') a.pubkeyEnv = argv[++i];
+    else if (x.startsWith('--pubkey-env=')) a.pubkeyEnv = x.slice(12);
+    else if (x === '--public-key') a.publicKey = argv[++i];
+    else if (x.startsWith('--public-key=')) a.publicKey = x.slice(12);
+    else if (x === '--events') a.events = true;
+    else if (x === '--no-enhance') a.noEnhance = true;
+    else if (x === '--help' || x === '-h') a.help = true;
+    else if (x === '--patch') a.patch = argv[++i];
+    else if (x.startsWith('--patch=')) a.patch = x.slice(8);
+    else if (x === '--policy') a.policy = argv[++i];
+    else if (x.startsWith('--policy=')) a.policy = x.slice(9);
+    else if (x === '--findings') a.findings = argv[++i];
+    else if (x.startsWith('--findings=')) a.findings = x.slice(11);
+    else if (x === '--targets') a.targets = argv[++i];
+    else if (x.startsWith('--targets=')) a.targets = x.slice(10);
+    else if (x === '--report') a.report = argv[++i];
+    else if (x.startsWith('--report=')) a.report = x.slice(9);
+    else if (x === '--ledger') a.ledger = argv[++i];
+    else if (x.startsWith('--ledger=')) a.ledger = x.slice(9);
+    else if (x === '--target') a.target = argv[++i];
+    else if (x.startsWith('--target=')) a.target = x.slice(8);
+    else if (x === '--verdict') a.verdict = argv[++i];
+    else if (x.startsWith('--verdict=')) a.verdict = x.slice(9);
+    else if (x === '--since') a.since = argv[++i];
+    else if (x.startsWith('--since=')) a.since = x.slice(7);
+    else if (x === '--until') a.until = argv[++i];
+    else if (x.startsWith('--until=')) a.until = x.slice(7);
+    else if (x === '--model') a.model = argv[++i];
+    else if (x.startsWith('--model=')) a.model = x.slice(7);
+    else if (x === '--fix-cmd') a.fixCmd = argv[++i];
+    else if (x.startsWith('--fix-cmd=')) a.fixCmd = x.slice(9);
+    else if (x === '--max-rounds') a.maxRounds = argv[++i];
+    else if (x.startsWith('--max-rounds=')) a.maxRounds = x.slice(12);
+    else if (x === '--out-dir') a.outDir = argv[++i];
+    else if (x.startsWith('--out-dir=')) a.outDir = x.slice(9);
+    else if (x === '--out') a.out = argv[++i];
+    else if (x.startsWith('--out=')) a.out = x.slice(5);
+    else if (x === '--loop-id') a.loopId = argv[++i];
+    else if (x.startsWith('--loop-id=')) a.loopId = x.slice(9);
+    else if (x === '--check') a.check = argv[++i];
+    else if (x.startsWith('--check=')) a.check = x.slice(7);
+    else if (x === '--previous-patch') a.previousPatch = argv[++i];
+    else if (x.startsWith('--previous-patch=')) a.previousPatch = x.slice(16);
+    else if (x === '--fix-timeout-min') a.fixTimeoutMin = argv[++i];
+    else if (x.startsWith('--fix-timeout-min=')) a.fixTimeoutMin = x.slice(17);
+    else if (x === '--repo') a.repo = argv[++i];
+    else if (x.startsWith('--repo=')) a.repo = x.slice(7);
+    else if (x === '--cases') a.cases = argv[++i];
+    else if (x.startsWith('--cases=')) a.cases = x.slice(8);
+    else if (x === '--spec') a.spec = argv[++i];
+    else if (x.startsWith('--spec=')) a.spec = x.slice(7);
+    else if (x === '--strict') a.strict = true;
+    else if (x === '--timeout-min') a.timeoutMin = argv[++i];
+    else if (x.startsWith('--timeout-min=')) a.timeoutMin = x.slice(13);
+    else if (x === '--run-id') a.runId = argv[++i];
+    else if (x.startsWith('--run-id=')) a.runId = x.slice(9);
+    else if (x === '--false-positive') a.falsePositive = true;
+    else if (x === '--true-positive') a.falsePositive = false;
+    else if (x === '--reason') a.reason = argv[++i];
+    else if (x.startsWith('--reason=')) a.reason = x.slice(9);
+    else if (x === '--mr') a.mr = argv[++i];
+    else if (x.startsWith('--mr=')) a.mr = x.slice(5);
+    else if (x === '--base') a.base = argv[++i];
+    else if (x.startsWith('--base=')) a.base = x.slice(7);
+    else if (x.startsWith('-')) { process.stderr.write('未知选项: ' + x + '\n'); process.exit(3); }
+    else a._.push(x);
+  }
+  return a;
+}
+
+function renderObserveReport(file, s, v, q) {
+  const L = [];
+  const pct = x => x == null ? '未标注' : x + '%';
+  L.push('# PatchGate 多日 MR 台账观测报告');
+  L.push('');
+  L.push('- 台账：`' + file + '`（' + path.basename(file) + '.labels.json 为人工误报标注）');
+  L.push('- 观测窗口：' + (q.since || '全部') + ' ~ ' + (q.until || '全部') + (q.mr ? '，MR=' + q.mr : ''));
+  L.push('- 生成时间：' + new Date().toISOString());
+  L.push('- 完整性：' + (v.ok ? '✅ 哈希链完整' : '❌ 校验失败（' + v.errors.length + ' 处）') + '；记录 ' + v.count + ' 条，签名 ' + v.signed + ' 条');
+  L.push('');
+  L.push('## 总览');
+  L.push('| 指标 | 值 |');
+  L.push('| --- | --- |');
+  L.push('| 运行记录 | ' + s.total + '（MR ' + s.mr_count + ' 个，覆盖 ' + s.day_count + ' 天） |');
+  L.push('| PASS / FAIL | ' + s.pass + ' / ' + s.fail + ' |');
+  L.push('| 通过率 / 拦截率 | ' + s.pass_rate + '% / ' + s.interception_rate + '% |');
+  L.push('| 首轮通过率（first_pass_rate） | ' + s.first_pass_rate + '%（' + s.first_pass_count + '/' + s.target_groups + ' 组） |');
+  L.push('| R2 提准（r2_uplift） | ' + s.r2_uplift + '% · 重试成功率 ' + s.retry_success_rate + '% |');
+  L.push('| 作弊/假绿拦截 | ' + s.cheat_interceptions + ' 次 · 回滚 ' + s.rollback_count + ' 次 |');
+  L.push('| 策略抑制记录 | ' + s.suppressed_records + ' 条（' + s.suppression_rate + '%） |');
+  L.push('| 误报标注覆盖 / 误报率 | ' + s.label_coverage + '%（' + s.false_positive_labeled + '/' + s.total + '） / ' + pct(s.false_positive_rate) + '（确认误报 ' + s.false_positive_confirmed + ' 条） |');
+  L.push('');
+  L.push('## 按日趋势');
+  if (!s.daily.length) L.push('（无记录）');
+  else {
+    L.push('| 日期 | 记录 | PASS | FAIL | 通过率 | 拦截率 | 首轮通过率 | 作弊拦截 | 抑制记录 | 误报率 |');
+    L.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+    for (const d of s.daily) {
+      L.push('| ' + d.date + ' | ' + d.total + ' | ' + d.pass + ' | ' + d.fail + ' | ' + d.pass_rate + '% | ' +
+        d.interception_rate + '% | ' + d.first_pass_rate + '% | ' + d.cheat_interceptions + ' | ' +
+        d.suppressed_records + ' (' + d.suppression_rate + '%) | ' + pct(d.false_positive_rate) + ' |');
+    }
+  }
+  L.push('');
+  L.push('## 按模式');
+  const modes = Object.keys(s.by_mode || {});
+  if (!modes.length) L.push('（无记录）');
+  else {
+    L.push('| 模式 | 记录 | 通过率 | 拦截率 | 首轮通过率 | 作弊拦截 |');
+    L.push('| --- | --- | --- | --- | --- | --- |');
+    for (const m of modes) {
+      const x = s.by_mode[m];
+      L.push('| ' + m + ' | ' + x.total + ' | ' + x.pass_rate + '% | ' + x.interception_rate + '% | ' + x.first_pass_rate + '% | ' + x.cheat_interceptions + ' |');
+    }
+  }
+  L.push('');
+  L.push('## 失败模式 Top');
+  if (!s.top_failure_modes.length) L.push('（无）');
+  else {
+    L.push('| 检查码 | 次数 | 占比 |');
+    L.push('| --- | --- | --- |');
+    for (const x of s.top_failure_modes.slice(0, 12)) L.push('| ' + x.code + ' | ' + x.count + ' | ' + x.share + '% |');
+  }
+  L.push('');
+  L.push('## MR 明细');
+  const mrs = Object.keys(s.by_mr || {}).sort();
+  if (!mrs.length) L.push('（台账无 mr_id；CI 注入 `--mr` 后可按 MR 追踪首轮通过率）');
+  else {
+    L.push('| MR | 尝试 | PASS | FAIL | 首轮结论 | 模式 | 原因码 |');
+    L.push('| --- | --- | --- | --- | --- | --- | --- |');
+    for (const k of mrs) {
+      const x = s.by_mr[k];
+      L.push('| ' + k + ' | ' + x.attempts + ' | ' + x.pass + ' | ' + x.fail + ' | ' + x.first_verdict + ' | ' +
+        (x.modes.join('/') || '-') + ' | ' + (Object.keys(x.reason_codes).join(',') || '-') + ' |');
+    }
+  }
+  L.push('');
+  L.push('## 误报治理建议');
+  const advice = [];
+  if (!s.total) advice.push('台账为空，先在 CI 中把每次 `patchgate run --ledger <共享台账>` 汇总采集。');
+  else {
+    if (s.label_coverage < 50) advice.push('误报标注覆盖率仅 ' + s.label_coverage + '%（<50%）：误报率尚不可作决策依据。用 `patchgate ledger label <ledger> --run-id <id> --false-positive --reason "..."` 补齐人工反馈。');
+    if (s.suppressed_records > 0) advice.push('有 ' + s.suppressed_records + ' 条记录命中策略抑制：复核 `suppressions[]` 的 reason/expires，将长期有效的抑制沉淀进 pack 规则或扫描器配置。');
+    const newHigh = s.check_codes.NEW_HIGH || 0, newCrit = s.check_codes.NEW_CRITICAL || 0;
+    if (newHigh + newCrit > 0) advice.push('新增高危拦截 ' + (newHigh + newCrit) + ' 次：若确认为扫描器误报，优先用 SARIF 基线过滤或带 expires 的 suppressions，勿放宽阈值。');
+    const cheats = s.top_failure_modes.filter(x => /^(TEST_|FORBIDDEN_TEST_FLAG|ASSERTIONS_WEAKENED|RED_GREEN_)/.test(x.code)).reduce((a, x) => a + x.count, 0);
+    if (cheats > 0) advice.push('防假绿/作弊拦截 ' + cheats + ' 次：把这些失败模式沉淀到 AI 修复提示词与 pack 的 anti_patterns，从源头减少无效尝试。');
+    if (s.mr_count < 20 || s.day_count < 7) advice.push('样本量门槛未达标（当前 ' + s.mr_count + ' 个 MR / ' + s.day_count + ' 天；建议 ≥20 MR 且 ≥7 天）：本页仅作趋势观察，暂不据此调整门禁阈值或宣称提准收益。');
+  }
+  for (const a of advice) L.push('- ' + a);
+  L.push('');
+  L.push('## 采集口径与诚实声明');
+  L.push('- 拦截率 = FAIL 记录 / 总记录；通过率 = PASS / 总记录；策略抑制率 ≠ 误报率，误报率仅基于人工标注 sidecar（未标注不计入分母）。');
+  L.push('- 首轮通过率分组：优先按 `mr_id`，无 `mr_id` 时按 targets 集合，再无则按 `run_id` 各自独立；组内按 `finished_at` 排序取首条。');
+  L.push('- 台账失败模式只反映门禁策略覆盖范围内的失败；`diff` 模式通过不证明缺陷已修，合并前仍需人审 diff。');
+  return L.join('\n') + '\n';
+}
+
+function main() {
+  const a = parseArgs(process.argv);
+  const cmd = a._[0] || (a.help ? 'help' : null);
+  if (!cmd || cmd === 'help' || a.help) { process.stdout.write(usage()); process.exit(0); }
+  if (cmd === 'version') { process.stdout.write('patchgate ' + pkg.version + '\n'); process.exit(0); }
+  if (cmd === 'policy' && a._[1] === 'check') {
+    const f = a._[2];
+    if (!f) { process.stderr.write('用法: patchgate policy check <file>\n'); process.exit(3); }
+    try {
+      const r = loadPolicy(path.resolve(f));
+      process.stdout.write('✅ policy OK  sha256=' + r.sha256 + '\n');
+      process.exit(0);
+    } catch (e) { process.stderr.write('❌ ' + e.message + '\n'); process.exit(3); }
+  }
+  if (cmd === 'policy' && a._[1] === 'schema') {
+    process.stdout.write(fs.readFileSync(path.join(__dirname, '..', 'schema', 'policy.schema.json'), 'utf8'));
+    process.exit(0);
+  }
+  if (cmd === 'pack' && a._[1] === 'validate') {
+    const d = a._[2];
+    if (!d) { process.stderr.write('用法: patchgate pack validate <pack dir>\n'); process.exit(3); }
+    const v = validatePack(path.resolve(d));
+    if (v.ok) { process.stdout.write('✅ pack OK  id=' + v.pack.id + ' version=' + v.pack.version + ' sha256=' + v.sha256 + '\n'); process.exit(0); }
+    process.stderr.write('❌ pack 校验失败:\n' + v.errors.map(e => '  · ' + e).join('\n') + '\n');
+    process.exit(3);
+  }
+  if (cmd === 'ledger' && a._[1] === 'list') {
+    const f = a._[2];
+    if (!f) { process.stderr.write('用法: patchgate ledger list <ledger.jsonl> [过滤项]\n'); process.exit(3); }
+    const rows = queryLedger(path.resolve(f), {
+      target: a.target, verdict: a.verdict, since: a.since, until: a.until, model: a.model,
+      loop_id: a.loopId, check: a.check, limit: a.limit,
+    });
+    if (a.json) process.stdout.write(JSON.stringify(rows, null, 2) + '\n');
+    else for (const r of rows) {
+      process.stdout.write('#' + r.seq + ' ' + r.run_id + ' ' + r.verdict + ' (exit ' + r.reason_code + ') ' + r.finished_at +
+        ' targets=' + (r.targets || []).map(t => t.id + ':' + t.pre + '->' + t.post).join(',') +
+        ' rollback=' + (r.rollback || '-') + '\n');
+    }
+    process.exitCode = 0;
+    return;
+  }
+  if (cmd === 'ledger' && a._[1] === 'verify') {
+    const f = a._[2];
+    if (!f) { process.stderr.write('用法: patchgate ledger verify <ledger.jsonl> [--key-env NAME] [--public-key <file|pem>] [--pubkey-env NAME] [--require-signatures]\n'); process.exit(3); }
+    const key = process.env[a.keyEnv || 'PATCHGATE_LEDGER_KEY'] || null;
+    const pub = a.publicKey || process.env[a.pubkeyEnv || 'PATCHGATE_LEDGER_PUBKEY'] || null;
+    const v = verifyLedger(path.resolve(f), {
+      key, publicKey: pub,
+      requireSignatures: !!a.requireSignatures,
+    });
+    if (v.ok) { process.stdout.write('✅ ledger OK  records=' + v.count + ' signed=' + v.signed + '\n'); process.exit(0); }
+    process.stderr.write('❌ ledger 校验失败（records=' + v.count + '）:\n' + v.errors.map(e => '  · ' + e).join('\n') + '\n');
+    process.exit(3);
+  }
+  if (cmd === 'ledger' && a._[1] === 'keygen') {
+    try {
+      const outDir = path.resolve(a.out || process.cwd());
+      fs.mkdirSync(outDir, { recursive: true });
+      const privFile = path.join(outDir, 'patchgate-ed25519.key');
+      const pubFile = path.join(outDir, 'patchgate-ed25519.pub');
+      const kp = generateKeypair();
+      fs.writeFileSync(privFile, kp.privateKey, { encoding: 'utf8', mode: 0o600 });
+      fs.writeFileSync(pubFile, kp.publicKey, { encoding: 'utf8', mode: 0o644 });
+      if (a.json) process.stdout.write(JSON.stringify({ private_key: privFile, public_key: pubFile, fingerprint: kp.fingerprint }, null, 2) + '\n');
+      else process.stdout.write('✅ Ed25519 密钥对已生成\n  私钥(仅签名方持有, 0600): ' + privFile + '\n  公钥(可分发验签): ' + pubFile + '\n  fingerprint sha256: ' + kp.fingerprint + '\n');
+      process.exit(0);
+    } catch (e) { process.stderr.write('❌ keygen 失败: ' + e.message + '\n'); process.exit(3); }
+  }
+  if (cmd === 'ledger' && a._[1] === 'stats') {
+    const f = a._[2];
+    if (!f) { process.stderr.write('用法: patchgate ledger stats <ledger.jsonl> [过滤项]\n'); process.exit(3); }
+    const s = statsLedger(path.resolve(f), { target: a.target, since: a.since, until: a.until, model: a.model, mr: a.mr });
+    if (a.json) process.stdout.write(JSON.stringify(s, null, 2) + '\n');
+    else {
+      process.stdout.write('台账统计：records=' + s.total + ' pass=' + s.pass + ' fail=' + s.fail +
+        ' pass_rate=' + s.pass_rate + '% interception_rate=' + s.interception_rate + '% first_pass_rate=' + s.first_pass_rate + '%\n' +
+        'r2_uplift=' + s.r2_uplift + '% retry_success_rate=' + s.retry_success_rate + '%\n' +
+        'cheat_interceptions=' + s.cheat_interceptions + ' rollbacks=' + s.rollback_count +
+        ' suppression_rate=' + s.suppression_rate + '% false_positive_rate=' + (s.false_positive_rate == null ? '未标注' : s.false_positive_rate + '%') + '\n' +
+        '按日：' + (s.daily.map(d => d.date + ' ' + d.pass + '/' + d.total).join(' | ') || '无') + '\n');
+      process.stdout.write('失败模式 Top:\n');
+      for (const x of s.top_failure_modes.slice(0, 12)) process.stdout.write('  ' + x.code + ' ' + x.count + ' (' + x.share + '%)\n');
+      process.stdout.write('原因码: ' + JSON.stringify(s.reason_codes) + '\n');
+    }
+    process.exitCode = 0;
+    return;
+  }
+  if (cmd === 'ledger' && a._[1] === 'label') {
+    const f = a._[2];
+    if (!f) { process.stderr.write('用法: patchgate ledger label <ledger.jsonl> --run-id <id> (--false-positive|--true-positive)\n'); process.exit(3); }
+    if (a.falsePositive == null) { process.stderr.write('必须指定 --false-positive 或 --true-positive\n'); process.exit(3); }
+    try {
+      const entry = writeLabel(path.resolve(f), a.runId, { false_positive: a.falsePositive, reason: a.reason });
+      process.stdout.write('✅ 标注已写入 ' + path.resolve(f) + '.labels.json\n' + JSON.stringify(entry, null, 2) + '\n');
+      process.exit(0);
+    } catch (e) { process.stderr.write('❌ ' + e.message + '\n'); process.exit(3); }
+  }
+  if (cmd === 'ledger' && a._[1] === 'observe') {
+    const f = a._[2];
+    if (!f) { process.stderr.write('用法: patchgate ledger observe <ledger.jsonl> [--since <ISO>] [--until <ISO>] [--out <report.md>] [--json]\n'); process.exit(3); }
+    const p = path.resolve(f);
+    const q = { since: a.since, until: a.until, mr: a.mr };
+    try {
+      const s = statsLedger(p, q);
+      const v = verifyLedger(p);
+      const labels = readLabels(p);
+      if (a.json) process.stdout.write(JSON.stringify({ stats: s, verify: v, labels }, null, 2) + '\n');
+      else {
+        const md = renderObserveReport(p, s, v, q);
+        if (a.out) { const op = path.resolve(a.out); fs.mkdirSync(path.dirname(op), { recursive: true }); fs.writeFileSync(op, md, 'utf8'); }
+        process.stdout.write(md);
+      }
+      process.exitCode = v.ok ? 0 : 3;
+      return;
+    } catch (e) { process.stderr.write('❌ observe 失败: ' + e.message + '\n'); process.exit(3); }
+  }
+  if (cmd === 'brief') {
+    const repo = path.resolve(a.repo || process.cwd());
+    const policyPath = resolvePolicyPath(repo, a.policy);
+    if (!policyPath) { process.stderr.write('未找到 policy（用 --policy 指定）\n'); process.exit(3); }
+    try {
+      let policy;
+      const pi = loadPolicy(policyPath);
+      policy = pi.policy;
+      let packInfo = null;
+      if (policy.pack) {
+        const pdir = resolvePackDir(policy, repo);
+        if (pdir) {
+          packInfo = loadPack(pdir);
+          policy = mergePackIntoPolicy(policy, packInfo);
+        }
+      }
+      let targets = [];
+      if (a.findings) targets = loadTargetsFromFile(path.resolve(a.findings));
+      else if (a.targets) targets = parseTargetsArg(a.targets);
+      else if (policy.targets && Array.isArray(policy.targets.ids)) targets = parseTargetsArg(policy.targets.ids.join(','));
+      const findings = a.findings ? loadFindings(path.resolve(a.findings)) : [];
+      const pack = packInfo ? Object.assign({ sha256: packInfo.sha256 }, packInfo.pack, {
+        anti_patterns: (packInfo.pack.anti_patterns || []).map(x => (typeof x === 'string' ? { id: x, hint: x } : x)),
+      }) : null;
+      const brief = buildBrief({ targets, findings, policy, pack, repoRoot: repo });
+      const md = renderBriefMarkdown(brief);
+      if (a.out) { const p = path.resolve(a.out); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, md, 'utf8'); }
+      process.stdout.write(a.json ? JSON.stringify(brief, null, 2) + '\n' : md);
+      process.exitCode = targets.length ? 0 : 5;
+      return;
+    } catch (e) { process.stderr.write('❌ brief 生成失败: ' + e.message + '\n'); process.exit(3); }
+  }
+  if (cmd === 'diagnose') {
+    const f = a._[1];
+    if (!f) { process.stderr.write('用法: patchgate diagnose <report.json>\n'); process.exit(3); }
+    try {
+      const report = JSON.parse(fs.readFileSync(path.resolve(f), 'utf8'));
+      const prev = a.previousPatch ? fs.readFileSync(path.resolve(a.previousPatch), 'utf8') : null;
+      const d = buildDiagnostics(report, { previousPatch: prev });
+      process.stdout.write(a.json ? JSON.stringify(d, null, 2) + '\n' : renderDiagnosticsMarkdown(d));
+      process.exitCode = 0;
+      return;
+    } catch (e) { process.stderr.write('❌ diagnose 失败: ' + e.message + '\n'); process.exit(3); }
+  }
+  if (cmd === 'loop') {
+    const res = runLoop({
+      repo: a.repo, fixCmd: a.fixCmd, policy: a.policy, findings: a.findings,
+      targets: a.targets, base: a.base, maxRounds: a.maxRounds, outDir: a.outDir,
+      ledger: a.ledger, model: a.model, fixTimeoutMin: a.fixTimeoutMin, noEnhance: !!a.noEnhance,
+      onEvent: a.events ? (ev) => process.stderr.write(JSON.stringify(ev) + '\n') : null,
+    });
+    if (a.json) process.stdout.write(JSON.stringify(res, null, 2) + '\n');
+    else {
+      process.stdout.write('PatchGate 提准闭环 ' + res.verdict + ' — ' + res.stop_reason +
+        '（轮次 ' + res.rounds + '/' + res.max_rounds + '）\n');
+      for (const at of res.attempts) process.stdout.write('  R' + at.round + ': ' + at.verdict + ' exit=' + at.reason_code + ' ' + at.reason + '\n');
+      process.stdout.write('输出目录: ' + res.out_dir + '\n');
+    }
+    process.exitCode = res.verdict === 'PASS' ? 0 : (res.final_report ? res.final_report.reason_code : 6);
+    return;
+  }
+  if (cmd === 'bench') {
+    if (!a.cases) { process.stderr.write('用法: patchgate bench --cases <cases.json|yml> [--out-dir <dir>] [--json]\n'); process.exit(3); }
+    try {
+      const res = runBenchmark({
+        cases: a.cases, repo: a.repo, policy: a.policy, fixCmd: a.fixCmd,
+        model: a.model, outDir: a.outDir, noEnhance: !!a.noEnhance,
+        onEvent: a.events ? (ev) => process.stderr.write(JSON.stringify(ev) + '\n') : null,
+      });
+      if (a.json) process.stdout.write(JSON.stringify(res, null, 2) + '\n');
+      else process.stdout.write(fs.readFileSync(path.join(res.out_dir, 'bench-result.md'), 'utf8'));
+      process.exitCode = 0;
+      return;
+    } catch (e) { process.stderr.write('❌ bench 失败: ' + e.message + '\n'); process.exit(3); }
+  }
+  if (cmd === 'cross') {
+    if (!a.spec) { process.stderr.write('用法: patchgate cross --spec <cross.json|yml> [--out-dir <dir>] [--json]\n'); process.exit(3); }
+    try {
+      const res = runCross({
+        spec: a.spec, repo: a.repo, outDir: a.outDir, ledger: a.ledger,
+        mr: a.mr, timeoutMin: a.timeoutMin, noEnhance: !!a.noEnhance,
+        onEvent: a.events ? (ev) => process.stderr.write(JSON.stringify(ev) + '\n') : null,
+      });
+      if (res.errors && res.errors.length && !res.summary) {
+        process.stderr.write('❌ cross 配置/策略错误:\n' + res.errors.map(e => '  · ' + e).join('\n') + '\n');
+        process.exit(3);
+      }
+      if (a.json) process.stdout.write(JSON.stringify(res, null, 2) + '\n');
+      else process.stdout.write(fs.readFileSync(path.join(res.out_dir, 'cross-result.md'), 'utf8'));
+      process.exitCode = (a.strict && res.summary && res.summary.cases_pass < res.summary.cases) ? 7 : 0;
+      return;
+    } catch (e) { process.stderr.write('❌ cross 失败: ' + e.message + '\n'); process.exit(3); }
+  }
+  if (cmd === 'run') {
+    if (!a.patch) { process.stderr.write('缺少 --patch <diff 文件>\n'); process.exit(3); }
+    const res = runGate({
+      repo: a.repo, patch: a.patch, findings: a.findings, targets: a.targets,
+      policy: a.policy, report: a.report, ledger: a.ledger, base: a.base, mr: a.mr, noEnhance: a.noEnhance,
+      onEvent: a.events ? (ev) => process.stderr.write(JSON.stringify(ev) + '\n') : null,
+    });
+    if (a.json) process.stdout.write(JSON.stringify(res.report, null, 2) + '\n');
+    else process.stdout.write(res.markdown);
+    process.exitCode = res.exitCode;
+    return;
+  }
+  process.stderr.write('未知命令: ' + cmd + '\n\n' + usage());
+  process.exit(3);
+}
+
+main();

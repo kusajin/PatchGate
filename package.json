@@ -1,0 +1,29 @@
+{
+  "name": "patchgate",
+  "version": "0.2.26",
+  "description": "PatchGate — model-independent AI patch verification gate; don't trust AI edits, trust verification results",
+  "private": true,
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kusajin/PatchGate.git"
+  },
+  "homepage": "https://github.com/kusajin/PatchGate#readme",
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "galamoth": "bin/galamoth",
+    "patchgate": "bin/patchgate"
+  },
+  "main": "src/patchgate/gate.js",
+  "scripts": {
+    "test": "node test/run.js && node test/enh.test.js && node test/autofix.test.js && node test/sqlrw.test.js && node test/dispose-ext.test.js && node test/ratch3.test.js && node test/ci.test.js && node test/regress.test.js && node test/patchgate.test.js",
+    "test:gate": "node test/patchgate.test.js",
+    "scan": "node bin/galamoth scan",
+    "doctor": "node bin/galamoth doctor",
+    "gate": "node bin/patchgate",
+    "cross": "node scripts/cross.js",
+    "mcp": "node scripts/patchgate-mcp.js"
+  }
+}

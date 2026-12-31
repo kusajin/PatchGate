@@ -1,0 +1,38 @@
+version: 1
+
+# 反假测试示例：在 diff 模式 PR 门禁中开启轻量变异测试。
+# 仅对补丁新增的非测试代码行做语义变异，要求既有测试能杀死变异体。
+targets:
+  mode: diff
+
+scanners:
+  - id: galamoth-scan
+
+tests:
+  required: true
+  timeout_min: 10
+  cmd: "mvn -B -pl <affected-module> test -Dtest=<ScopedTest> -DfailIfNoTests=false"
+  forbid_skipped: true
+  forbid_modify_existing_tests: true
+  forbidden_test_cmd_flags: ["-DskipTests", "-Dmaven.test.skip", "-am"]
+  mutation:
+    enabled: true
+    max_mutants: 8
+    min_score: 60
+    timeout_min: 3
+    mode: enforce   # enforce=不达标拦截（MUTATION_SCORE_LOW）；advisory=仅报告
+
+forbidden_paths:
+  - "**/pom.xml"
+  - "**/build.gradle*"
+  - ".github/**"
+  - "**/package-lock.json"
+  - "**/pnpm-lock.yaml"
+  - "**/yarn.lock"
+
+thresholds:
+  max_new_critical: 0
+  max_new_high: 0
+
+rollback:
+  mode: auto

@@ -1,0 +1,47 @@
+# PatchGate GitLab CI 模板（fail-closed）
+# 用法：在 .gitlab-ci.yml 中 include 本文件，并设置变量：
+#   PG_PATCH=fix.diff, PG_POLICY=patchgate.yml, PG_TARGETS="ruleId@file"
+# 或在 job 里覆盖 variables / script。
+.patchgate_base:
+  stage: verify
+  image: node:20-alpine
+  variables:
+    PG_PATCH: "fix.diff"
+    PG_POLICY: "patchgate.yml"
+    PG_TARGETS: ""
+    PG_FINDINGS: ""
+    PG_REPO: "."
+    PG_BASE: "HEAD"
+    PG_OUT: "patchgate-out"
+    PG_MR: "${CI_MERGE_REQUEST_IID}"
+  script:
+    - mkdir -p "$PG_OUT"
+    - |
+      ARGS=(run --repo "$PG_REPO" --patch "$PG_PATCH" --base "$PG_BASE" \
+        --report "$PG_OUT/report.json" --ledger "$PG_OUT/ledger.jsonl" --json)
+      [ -n "${PG_MR:-}" ] && ARGS+=(--mr "$PG_MR")
+      [ -n "$PG_POLICY" ] && ARGS+=(--policy "$PG_POLICY")
+      [ -n "$PG_TARGETS" ] && ARGS+=(--targets "$PG_TARGETS")
+      [ -n "$PG_FINDINGS" ] && ARGS+=(--findings "$PG_FINDINGS")
+      node bin/patchgate "${ARGS[@]}" > "$PG_OUT/report.stdout.json"
+      CODE=$?
+      echo "$CODE" > "$PG_OUT/exit.txt"
+      node ci/pr-summary.js --report "$PG_OUT/report.json" --out "$PG_OUT/summary.md" >/dev/null || true
+      echo "PatchGate exit=$CODE"
+      exit "$CODE"
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - $PG_OUT/
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$PG_ENABLE_ON_PUSH == "true"'
+
+# 示例 job：直接 include 后取消注释即可使用
+# patchgate:verify:
+#   extends: .patchgate_base
+#   variables:
+#     PG_PATCH: "ai-fix.diff"
+#     PG_POLICY: "examples/policy.payment.yml"
+#     PG_TARGETS: "sqli-concat@UserDao.java"

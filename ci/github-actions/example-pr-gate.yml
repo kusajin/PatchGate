@@ -1,0 +1,50 @@
+# 示例：对任意 PR diff 运行 PatchGate（diff 模式，无需预设目标 finding）。
+# 用法：把本文件复制到目标仓库 .github/workflows/patchgate.yml，并按需调整：
+#   - policy 路径（需包含 targets.mode: diff）
+#   - uses 路径：若 PatchGate 放在仓库 tools/patchgate/ 下用 ./tools/patchgate/ci/github-actions；
+#     若已发布为独立仓库则用 <owner>/<repo>/ci/github-actions@main
+#   - 如需运行真实测试，在 policy.tests.cmd 配置 scoped 测试命令（CI 可先预构建依赖）
+name: PatchGate PR Gate
+
+on:
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+  pull-requests: write
+  statuses: write
+
+jobs:
+  patchgate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build PR diff
+        shell: bash
+        run: |
+          git fetch --no-tags origin "${{ github.base_ref }}"
+          git diff "origin/${{ github.base_ref }}...HEAD" > pr.diff
+          echo "PR diff bytes: $(wc -c < pr.diff)"
+
+      # 按项目实际工具链配置：CFD 为 JDK 17 + Maven（Lombok 在更高默认 JDK 上会失效导致编译失败）
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: PatchGate verify PR
+        uses: ./tools/patchgate/ci/github-actions
+        with:
+          patch: pr.diff
+          policy: patchgate.yml
+          repo: .
+          report-dir: patchgate-out
+          ledger: patchgate-out/ledger.jsonl

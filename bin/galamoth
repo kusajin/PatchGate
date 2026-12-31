@@ -1,0 +1,473 @@
+#!/usr/bin/env node
+'use strict';
+/**
+ * galamoth CLI 入口。常用动词，主名唯一，子命令永远跟着 galamoth 走（不污染全局命令空间）。
+ *   scan <path>   主命令：只读分诊，出 7 类归宿 + verdict
+ *   doctor <path> G0 自检（21/23/24/26/27）
+ *   status <path> 诚实表（coverage + counts）--json
+ *   init <path>   只生成 rules/_meta/rules.lock（doctor 要用），写 .galamoth/ 需 --confirm
+ *   ignore <id>   登记豁免进 .galamoth/suppress.json（必须 --reason --ttl --confirm）
+ *   explain <id>  讲清某 finding 为什么归这类（读，不写）
+ *   diff / fix    v0.1 不注册 → exit 3 NOT_IMPLEMENTED
+ * 退出码全序：3 > 24 > 23 > 26 > 22 > 21 > 27 > 20 > 1 > 25 > 10 > 0；130/143=信号
+ */
+const fs = require('fs');
+const path = require('path');
+const { g0Probe, hashRulesDir } = require('../src/g0');
+const { scanRepo } = require('../src/scan');
+const { toMarkdown, toJson, verdictBanner, writeReport } = require('../src/report');
+const { ensureConsent, TERMS_VERSION, firstUseExists, recordRepoFirstUse } = require('../src/consent');
+const { buildBundles, writeBundles } = require('../src/bundle');
+const { verify: runVerify, detectTestCmd } = require('../src/verify');
+const { runApply } = require('../src/apply');
+
+// 退出码全序：28 > 3 > 24 > 23 > 26 > 22 > 21 > 27 > 20 > 1 > 25 > 10 > 0；130/143=信号
+const EX = { OK: 0, BLOCK: 1, NOT_IMPLEMENTED: 3, CLASSIFIER_BUG: 5, RATLIMIT: 10, PARTIAL_COVERAGE: 20, NOT_GIT: 21, RULES_CHANGED: 22, UNSAFE_REPO: 23, RULES_TAMPERED: 24, NO_FINDINGS: 25, CONTAINER_UNAVAILABLE: 27, CONSENT_REQUIRED: 28, BASELINE_TAMPERED: 30 };
+function die(code, msg) { if (msg) process.stderr.write(msg + '\n'); process.exit(code); }
+
+function parseArgs(argv) {
+  const a = { verb: null, bundle: false, apply: false, unit: 'file', ids: [], testCmd: null, noTest: false, target: '.', json: false, quiet: false, withEvidence: false, trustRepo: false, confirm: false, reason: null, ttl: null, id: null, cls: null, decision: null, list: false, _pos: [] };
+  for (let i = 2; i < argv.length; i++) {
+    const x = argv[i];
+    if (x === '--json') a.json = true;
+    else if (x === '--quiet') a.quiet = true;
+    else if (x === '--with-evidence') a.withEvidence = true;
+    else if (x === '--no-enhance') a.noEnhance = true;
+    else if (x === '--trust-repo') a.trustRepo = true;
+    else if (x === '--confirm') a.confirm = true;
+    else if (x === '--bundle') a.bundle = true;
+    else if (x === '--apply') { a.apply = true; a.verb = a.verb || 'fix'; }
+    else if (x === '--engine') { a.engine = argv[++i]; if (!['none','opencode','builtin'].includes(a.engine)) die(2, '--engine 只能是 none|opencode|builtin'); }
+    else if (x.startsWith('--engine=')) { a.engine = x.slice(9); if (!['none','opencode','builtin'].includes(a.engine)) die(2, '--engine 只能是 none|opencode|builtin'); }
+    else if (x === '--builtin') a.builtin = true;
+    else if (x === '--rules-dir') { a.rulesDir = path.resolve(argv[++i] || ''); if (!fs.existsSync(path.join(a.rulesDir, '_meta', 'rules.lock'))) die(2, '--rules-dir 必须指向含 _meta/rules.lock 的规则目录: ' + a.rulesDir); }
+    else if (x.startsWith('--rules-dir=')) { a.rulesDir = path.resolve(x.slice('--rules-dir='.length)); if (!fs.existsSync(path.join(a.rulesDir, '_meta', 'rules.lock'))) die(2, '--rules-dir 必须指向含 _meta/rules.lock 的规则目录: ' + a.rulesDir); }
+    else if (x === '--help' || x === '-h') a.verb = 'help';
+    else if (x === '--model') a.model = argv[++i];
+    else if (x.startsWith('--model=')) a.model = x.slice(8);
+    else if (x === '--timeout') a.timeout = argv[++i];
+    else if (x === '--dry-run' || x === '--dry') a.dryRun = true;
+    else if (x === '--rollback') { a.rollback = argv[++i]; if (!['soft','hard','none'].includes(a.rollback)) die(2, '--rollback 只能是 soft|hard|none'); }	
+    else if (x === '--unit') a.unit = argv[++i];
+    else if (x.startsWith('--unit=')) a.unit = x.slice('--unit='.length);
+    else if (x === '--ids') a.ids = argv[++i].split(',');
+    else if (x.startsWith('--ids=')) a.ids = x.slice('--ids='.length).split(',');
+    else if (x === '--test-cmd') a.testCmd = argv[++i];
+    else if (x.startsWith('--test-cmd=')) a.testCmd = x.slice('--test-cmd='.length);
+    else if (x === '--no-test') a.noTest = true;
+    else if (x === '--accept-terms') a.acceptTerms = true;
+    else if (x === '--reason') a.reason = argv[++i];
+    else if (x.startsWith('--reason=')) a.reason = x.slice('--reason='.length);
+    else if (x === '--id') a.id = argv[++i];
+    else if (x.startsWith('--id=')) a.id = x.slice('--id='.length);
+    else if (x === '--rule') a.id = argv[++i]; // ignore/explain 的 README 别名
+    else if (x.startsWith('--rule=')) a.id = x.slice('--rule='.length);
+    else if (x === '--ttl') a.ttl = argv[++i];
+    else if (x.startsWith('--ttl=')) a.ttl = x.slice('--ttl='.length);
+    else if (x === '--class') a.cls = argv[++i];
+    else if (x.startsWith('--class=')) a.cls = x.slice(8);
+    else if (x === '--decision') a.decision = argv[++i];
+    else if (x.startsWith('--decision=')) a.decision = x.slice(11);
+    else if (x === '--interactive' || x === '-i') a.interactive = true;
+    else if (x === '--list') a.list = true;
+    else if (x === '--write') a.write = true;
+    else if (x === '--reset-expiry') a.resetExpiry = true; // 显式刷新 90 天复审锚点
+    else if (x === '--show') a.show = true;
+    else if (x === '--tighten') { const nx=Number(argv[i+1]); if (Number.isInteger(nx)&&nx>=1) { a.tighten=nx; i++; } else a.tighten=true; }
+    else if (x === '--prune') a.prune = true;
+    else if (x === '--check') a.check = true;
+    else if (x === '--check-baseline') a.checkBaseline = true;
+    else if (x === '--base') a.base = argv[++i];
+    else if (x.startsWith('--base=')) a.base = x.slice(7);
+    else if (!a.verb && !x.startsWith('-')) { a.verb = x; }
+    else if (x.startsWith('-')) die(2, '未知选项 ' + x + '（用 galamoth help 查看支持的选项）');
+    else a._pos.push(x);
+  }
+  // 第一个位置参数若不是 verb 则是 path
+  if (a.verb && !['scan', 'doctor', 'status', 'init', 'ignore', 'explain', 'diff', 'fix', 'apply', 'verify', 'dispose', 'baseline', 'help', 'version'].includes(a.verb)) { a.target = a.verb; a.verb = 'scan'; }
+  if (a._pos.length && a.target === '.') a.target = a._pos[0];
+  // ignore/explain：位置参数可能是 <id>（在仓库根执行）或 <repo> <id>（外部指定仓库）
+  if (a.verb === 'ignore' || a.verb === 'explain') {
+    if (a._pos.length === 1) {
+      if (a.id) a.target = a._pos[0];             // id 已由 --rule/--id 指定 → 唯一位置参数是 repo
+      else { a.id = a._pos[0]; a.target = '.'; }
+    } else if (a._pos.length >= 2) {
+      a.target = a._pos[0]; a.id = a.id || a._pos[1];
+    } else if (!a.id) {
+      const last = argv[argv.length - 1];
+      if (last && !last.startsWith('-')) a.id = last;
+    }
+  }
+  return a;
+}
+
+function loadSuppress(repoRoot) {
+  const p = path.join(repoRoot, '.galamoth', 'suppress.json');
+  if (!fs.existsSync(p)) return new Set();
+  try { const j = JSON.parse(fs.readFileSync(p, 'utf8')); const s = new Set(); (j.entries || []).forEach(e => { if (!e.expires || new Date(e.expires) > new Date()) s.add(e.ruleId + '@' + e.file); }); return s; }
+  catch (e) { return new Set(); }
+}
+
+function cmdDoctor(a, repoRoot) {
+  const res = g0Probe(repoRoot, { trustRepo: a.trustRepo, rulesDir: a.rulesDir });
+  if (a.json) { process.stdout.write(JSON.stringify({ verb: 'doctor', ...res, detail: undefined, checks: res.detail.checks, rulesDigest: res.detail.rulesDigest, gitRoot: res.detail.gitRoot, containerAvailable: res.detail.containerAvailable }, null, 2) + '\n'); }
+  else {
+    process.stdout.write('galamoth doctor — ' + repoRoot + '\n');
+    for (const c of res.detail.checks || []) process.stdout.write('  · ' + c + '\n');
+    const map = { 0: 'READY 可进入只读分诊', 21: 'NOT_GIT 非git仓库，v0.1硬拒', 23: 'UNSAFE_REPO 仓库是攻击者（hooks/filter/危险构建插件）', 24: 'RULES_TAMPERED 规则被改，拒绝出verdict', 26: 'DIRTY_WORKTREE 工作区脏，请先commit/stash', 27: 'NO_CONTAINER（v0.1只读，不阻断）' };
+    process.stdout.write('  ⇒ exit ' + res.code + ' ' + (map[res.code] || res.failureClass) + '\n');
+  }
+  // 27 不阻断：把 27 归一到 0 用于 doctor 的"能否干活"判定，但保留原始码输出
+  process.exit(res.code === 27 ? 0 : res.code);
+}
+
+function cmdScanOrStatus(a, repoRoot, statusOnly) {
+  // G0 先跑：23/24/26/21 直接变红，绝不在不安全/脏树上出 verdict（防假绿）
+  const g0 = g0Probe(repoRoot, { trustRepo: a.trustRepo, rulesDir: a.rulesDir });
+  if (g0.code === 27) { /* 信息，继续 */ }
+  else if (g0.code !== 0) {
+    if (a.json) process.stdout.write(JSON.stringify({ verb: statusOnly ? 'status' : 'scan', g0Block: true, exitCode: g0.code, failureClass: g0.failureClass, checks: g0.detail.checks }, null, 2) + '\n');
+    else process.stdout.write('⛔ G0 拒绝：' + g0.failureClass + '（exit ' + g0.code + '）\n' + (g0.detail.checks || []).map(c => '   · ' + c).join('\n') + '\n');
+    process.exit(g0.code);
+  }
+  const suppressSet = loadSuppress(repoRoot);
+  let r = scanRepo(repoRoot, { suppressSet, withEvidence: a.withEvidence, trustRepo: a.trustRepo, noEnhance: !!a.noEnhance, rulesDir: a.rulesDir });
+  const disposeMod = require('../src/dispose');
+  const decStore = disposeMod.loadDecisions(repoRoot);
+  // ── §13.8 接通：有基线 → 棘轮分桶（legacy 老债不阻断 / new 新债阻断），再叠加人工台账 ──
+  const baseMod = require('../src/baseline');
+  const baseline = baseMod.loadBaseline(repoRoot);
+  if (baseline) {
+    const ann = baseMod.annotateRatchet(r.findings, baseline);
+    r.findings = baseMod.mergeDecisionsIntoRatchet(ann, decStore);
+    if (!a.json) {
+      const sb = baseMod.ratchetBucketSummary(r.findings);
+      process.stderr.write('[棘轮] 存量legacy=' + sb.legacy + '(不阻断) 已豁免=' + (sb.legacyCleared + sb.freshCleared) + ' 新债=' + sb.fresh + '(阻断' + sb.newBlocking + ')' + (baseMod.baselineExpired(baseline) ? ' ⚠️基线已于' + String(baseline.expires_at).slice(0,10) + '到期：只告警不自动炸，请 galamoth baseline --tighten 显式收紧' : '') + '\n');
+    }
+  }
+  // §13.8⑤ CI 防篡改：--check-baseline 或 CI 环境下对比 git base 的基线
+  if (a.checkBaseline || (process.env.CI && baseline)) {
+    const ic = baseMod.checkWithPrune(repoRoot, a.base || process.env.GALAMOTH_BASE_REF, decStore);
+    if (!ic.ok && (ic.violations || []).length) {
+      if (a.json) process.stdout.write(JSON.stringify({ verb: 'scan', g0Block: true, exitCode: 30, failureClass: 'BASELINE_TAMPERED', violations: ic.violations }, null, 2) + '\n');
+      else process.stdout.write('⛔ 基线被改动且无 CODEOWNERS 审批（exit 30）：\n  · ' + ic.violations.join('\n  · ') + '\n  处理：galamoth dispose --id baseline_approve … 或让 CODEOWNERS 在 .galamoth/CODEOWNERS 中并新增决定 baseline_approve\n');
+      process.exit(30);
+    }
+  }
+  if (baseline ? true : decStore.entries.length) {
+    r.findings = disposeMod.applyDecisions(r.findings, decStore);
+    r.blocking = r.findings.filter(f => f.blocking);
+    if (r.blocking.length) { r.verdict = 'BLOCK'; r.exitCode = 1; }
+    else {
+      // 台账已解除全部阻断：scan 底层按"未决定"算出的 BLOCK 要降级
+      const deg = Object.values(r.coverage || {}).some(v => v === 'PARTIAL' || v === 'DEGRADED' || v === 'NOT_SCANNED');
+      if (r.verdict === 'BLOCK') r.verdict = deg ? 'PARTIAL' : 'PASS';
+      r.exitCode = 0;
+    }
+    r.coverage = (r.coverage && r.coverage.classificationBlocked) ? r.coverage : (r.coverage || {});
+  }
+  r.blockingCount = r.findings.filter(f => f.blocking).length;
+
+  if (statusOnly) {
+    if (a.json) process.stdout.write(JSON.stringify({ verb: 'status', verdict: r.verdict, exitCode: r.exitCode, coverage: r.coverage, counts: r.counts, cveStale: r.cveStale }, null, 2) + '\n');
+    else { process.stdout.write('galamoth status — ' + repoRoot + '\n'); process.stdout.write('  verdict: ' + r.verdict + '\n  coverage: ' + Object.entries(r.coverage).map(([k, v]) => k + '=' + v).join(' ') + '\n  counts: ' + JSON.stringify(r.counts) + '\n'); process.stdout.write('  ' + verdictBanner(r) + '\n'); }
+    process.exitCode = 0;
+    return;
+  }
+  // scan
+  const md = toMarkdown(r, { repo: repoRoot });
+  const js = toJson(r, { repo: repoRoot }, a.withEvidence);
+  if (a.json) process.stdout.write(js + '\n');
+  else { process.stdout.write(md + '\n'); writeReport(path.join(repoRoot, '.galamoth'), md, js); process.stderr.write('\n[报告已写 .galamoth/galamoth-report.md' + (a.withEvidence ? ' +.json(含evidence)' : ' +.json(evidence已脱敏)') + ']\n'); }
+  if (!a.quiet) process.stderr.write(verdictBanner(r) + '\n');
+  // 用 exitCode 而非 process.exit()：POSIX 管道下大 JSON 尚未 flush 就 exit 会被截断（Linux CI 实测）
+  process.exitCode = r.exitCode;
+}
+
+function cmdInit(a, repoRoot) {
+  // 只生成 rules.lock（doctor 用）。写 .galamoth/ 必须 --confirm。
+  const { digest, files } = hashRulesDir(path.join(repoRoot, 'rules'));
+  if (!a.confirm) { process.stdout.write('将写入 rules/_meta/rules.lock = ' + digest + '（覆盖 ' + files.length + ' 个规则文件）\n加 --confirm 实际写入。\n'); process.exit(0); }
+  fs.writeFileSync(path.join(repoRoot, 'rules', '_meta', 'rules.lock'), digest + '\n');
+  fs.mkdirSync(path.join(repoRoot, '.galamoth'), { recursive: true });
+  process.stdout.write('written rules/_meta/rules.lock = ' + digest + '\n产物在 rules/ 与 .galamoth/ 下，请 commit 否则视同未生效。\n');
+  process.exit(0);
+}
+
+function cmdIgnore(a, repoRoot) {
+  if (!a.id) die(2, 'ignore 需要 <ruleId@file 或 findingId>');
+  if (!a.reason) die(2, 'ignore 必须 --reason "..."（人可读理由）');
+  if (!a.ttl) die(2, 'ignore 必须 --ttl <天数>（豁免会过期）');
+  if (!a.confirm) { process.stdout.write('将登记豁免 ' + a.id + ' 理由「' + a.reason + '」' + a.ttl + '天\n加 --confirm 写入 .galamoth/suppress.json（须进 git）。\n'); process.exit(0); }
+  const dir = path.join(repoRoot, '.galamoth'); fs.mkdirSync(dir, { recursive: true });
+  const p = path.join(dir, 'suppress.json');
+  let j = { entries: [] }; try { j = JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) {}
+  const ttlN = parseInt(String(a.ttl), 10) || 30; a.ttl = ttlN;
+  const [ruleId, ...rf] = a.id.split('@'); const file = rf.join('@') || '*';
+  j.entries.push({ ruleId, file, reason: a.reason, ttlDays: a.ttl, expires: new Date(Date.now() + ttlN * 86400000).toISOString(), by: process.env.USER || 'unknown' });
+  fs.writeFileSync(p, JSON.stringify(j, null, 2) + '\n');
+  process.stdout.write('已登记豁免 ' + ruleId + '@' + file + '（' + ttlN + '天，须 commit）\n');
+  process.exit(0);
+}
+
+function cmdExplain(a, repoRoot) {
+  // v0.1：重扫并在 findings 里找 ruleId==a.id 的那条，讲清 why（读，不写）
+  const g0 = g0Probe(repoRoot, { trustRepo: a.trustRepo, rulesDir: a.rulesDir });
+  if (g0.code !== 0 && g0.code !== 27) { process.stdout.write('G0 拒绝 exit ' + g0.code + '，无法 explain\n'); process.exit(g0.code); }
+  const r = scanRepo(repoRoot, { suppressSet: loadSuppress(repoRoot), noEnhance: !!a.noEnhance, rulesDir: a.rulesDir });
+  const hit = r.findings.filter(f => f.ruleId === a.id || f.file === a.id);
+  if (!hit.length) { process.stdout.write('未找到 ' + a.id + ' 的命中。\n'); process.exit(0); }
+  for (const f of hit.slice(0, 20)) {
+    process.stdout.write('• ' + f.ruleId + ' @ ' + f.file + (f.line ? ':' + f.line : '') + '\n  归宿=' + f.disposition + ' context=' + (f.context || '-') + ' 阻断=' + f.blocking + ' via=' + (f.via || '-') + '\n  证据=' + f.evidence + '\n');
+  }
+  process.exit(0);
+}
+
+
+function cmdFix(a, repoRoot) {
+  // --apply（出口② OpenCode 自动修）尚未实现 → exit 3
+  if (!a.bundle) die(EX.NOT_IMPLEMENTED, 'galamoth fix：请指定子模式。--bundle（离线生成修复包，已实现） / --apply（OpenCode 自动修，未实现）→ exit 3');
+  if (!['1', 'file', 'class'].includes(a.unit)) { process.stderr.write('--unit 只能是 1|file|class\n'); process.exit(2); }
+  const g0 = g0Probe(repoRoot, { trustRepo: a.trustRepo, rulesDir: a.rulesDir });
+  if (g0.code !== 0 && g0.code !== 27) {
+    process.stdout.write('⛔ G0 拒绝：' + g0.failureClass + '（exit ' + g0.code + '）\n'); process.exit(g0.code);
+  }
+  const r = scanRepo(repoRoot, { suppressSet: loadSuppress(repoRoot), trustRepo: a.trustRepo, noEnhance: !!a.noEnhance, rulesDir: a.rulesDir });
+  const built = buildBundles(repoRoot, r, { unit: a.unit });
+  const w = writeBundles(repoRoot, built);
+  if (a.json) { process.stdout.write(JSON.stringify({ verb: 'fix', mode: 'bundle', ...built.manifest, dir: w.dir }, null, 2) + '\n'); process.exit(0); }
+  process.stdout.write('galamoth fix --bundle（出口③·离线）  ' + repoRoot + '\n');
+  process.stdout.write('  单位 --unit=' + built.unit + ' | 可自动修复候选 ' + built.manifest.summary.eligible + ' 条 | 生成包 ' + built.manifest.summary.bundleCount + ' 个 | 需人工 ' + built.manifest.summary.manual + ' 条\n');
+  for (const m of built.manifest.manual) process.stdout.write('   · 不自动修 ' + m.ruleId + ' ' + m.file + (m.line ? ':' + m.line : '') + ' → ' + m.why + '\n');
+  for (const b of built.bundles) {
+    process.stdout.write('   ✔ 包 ' + b.id + '  ' + b.primaryRule + ' @ ' + b.filesTouched.join(',') + ' 行[' + b.items.map(i => i.line).join(',') + ']\n      验证: ' + b.verifyCmd + '\n');
+  }
+  process.stdout.write('  产物: ' + w.dir + '/  (' + w.written.join(', ') + ')\n');
+  process.stdout.write('  下一步: 把 AGENTS.md + 对应包交给任意 AI（或 galamoth fix --apply）；修完跑 `galamoth verify`（W2 T-VERIFY）\n');
+  // 无候选 → exit 25 NO_FINDINGS；有包 → 0
+  process.exit(built.manifest.summary.bundleCount ? EX.OK : EX.NO_FINDINGS);
+}
+
+function cmdDispose(a, repoRoot) {
+  const path = require('path'); const fs = require('fs'); const D = require('../src/dispose');
+  const { g0Probe } = require('../src/g0'); const { scanRepo } = require('../src/scan');
+  const rulesDir = a.rulesDir || path.join(__dirname, '..', 'rules');
+  // --interactive 是显式选择：可越过 CI/非TTY 门（供管道端到端与人工 `dispose -i` 使用）；仍禁止与 --json/--quiet 同用
+  const isTTY = (!!(process.stdin.isTTY && process.stdout.isTTY) || !!a.interactive) && !a.json && !a.quiet && (!process.env.CI || !!a.interactive);
+  const g0 = g0Probe(repoRoot, { trustRepo: !!a.trustRepo, rulesDir });
+  if (g0.code && g0.code !== 27) {
+    if (a.json) process.stdout.write(JSON.stringify({ verb: 'dispose', g0Block: true, exitCode: g0.code, failureClass: g0.failureClass || 'G0', checks: g0.detail.checks }, null, 2) + '\n');
+    process.stderr.write('⛔ G0 拦截：' + (g0.failureClass || 'G0') + '（exit ' + g0.code + '）\n');
+    process.exit(g0.code);
+  }
+  const fresh = scanRepo(repoRoot, { rulesDir, withEvidence: false, trustRepo: !!a.trustRepo, noEnhance: !!a.noEnhance });
+  const all = (fresh.findings || []).filter(f => f.ruleId !== 'scan-skip' && f.disposition !== 'SKIPPED');
+  const km = D.buildKeyMap(all);
+  const cur = D.loadDecisions(repoRoot);
+  const pendingOf = () => all.filter(f => { const e = D.findDecisionFor(cur, km.get(f), f); return !e || (e.decision === 'ignore' && D.isExpired(e)); });
+  if (a.list || (!isTTY && !a.cls && !a.id)) {
+    const p = pendingOf();
+    if (a.json) process.stdout.write(JSON.stringify({ pending: p.map(f => ({ key: km.get(f), line: f.line, disposition: f.disposition, severity: f.severity, ruleId: f.ruleId, file: f.file })), written: cur.entries.length }, null, 2) + '\n');
+    else { p.forEach(f => process.stdout.write('  ' + km.get(f) + ':' + f.line + '  [' + f.disposition + '] ' + String(f.evidence || '').slice(0, 45) + '\n')); process.stdout.write('待定 ' + p.length + ' / 共 ' + all.length + '；已写 ' + cur.entries.length + ' 条决定\n'); }
+    if (!a.list && !isTTY && !a.cls && !a.id) process.exit(p.some(f => f.blocking) ? EX.BLOCK : EX.OK);
+    if (a.list) process.exit(0);
+  }
+  if (a.cls && a.decision) {
+    const v = D.validateDecision(a.cls, a.decision, { reason: a.reason, ttl: a.ttl }); if (!v.ok) { process.stderr.write('✘ ' + v.err + '\n'); process.exit(2); }
+    let n = 0; const c2 = D.loadDecisions(repoRoot);
+    for (const f of all) { if (f.disposition !== a.cls) continue; const k = km.get(f); const e = D.findDecisionFor(c2, k, f); if (e && !(e.decision === 'ignore' && D.isExpired(e))) continue; D.recordDecision(repoRoot, { key: k, ruleId: f.ruleId, file: f.file, line: f.line, disposition: a.cls, decision: a.decision, reason: a.reason || '', ttl: a.ttl }); n++; }
+    process.stdout.write('✔ ' + a.cls + ' → ' + a.decision + ' 记 ' + n + ' 条\n'); process.exit(0);
+  }
+  if (a.id && a.decision) {
+    // 支持多种输入形态，优先最精确：
+    //  ① 完整 key：ruleId@file  或  ruleId@file#n
+    //  ② 从 `--list` 整行复制：ruleId@file[:line]  或  ruleId@file#n:line
+    //  ③ 旧式 ruleId@file:line（无 #n）
+    const raw = String(a.id);
+    let f = all.find(x => km.get(x) === raw);                       // ① 精确 key
+    if (!f) { const s = raw.replace(/:(\d+)$/, ''); f = all.find(x => km.get(x) === s); } // ②去尾部 :行号 再按 key
+    if (!f) { // ③ 拆 ruleId@file [#n] [:line]
+      const m = raw.match(/^(.+?@.+?)(?:#(\d+))?(?::(\d+))?$/);
+      if (m) { const rf = m[1], nth = m[2] ? +m[2] : null, ln = m[3] ? +m[3] : null;
+        let cand = all.filter(x => x.ruleId + '@' + x.file === rf && (ln == null || x.line === ln));
+        if (cand.length && nth != null) { const want = rf + '#' + nth; const hit = cand.find(x => km.get(x) === want); if (hit) f = hit; }
+        if (!f && cand.length === 1) f = cand[0];
+        if (!f && cand.length > 1 && ln != null) f = cand.find(x => x.line === ln) || cand[0];
+      }
+    }
+    if (!f) { process.stderr.write('✘ 找不到 finding ' + raw + '（用 dispose --list 复制 key）\n'); process.exit(25); }
+    const v = D.validateDecision(f.disposition, a.decision, { reason: a.reason, ttl: a.ttl }); if (!v.ok) { process.stderr.write('✘ ' + v.err + '\n'); process.exit(2); }
+    const rec = D.recordDecision(repoRoot, { key: km.get(f), ruleId: f.ruleId, file: f.file, line: f.line, disposition: f.disposition, decision: a.decision, reason: a.reason || '', ttl: a.ttl });
+    if (a.json) process.stdout.write(JSON.stringify(rec, null, 2) + '\n'); else process.stdout.write('✔ ' + rec.key + ':' + rec.line + ' → ' + rec.decision + (rec.expires_at ? '（' + rec.expires_at + ' 过期）' : '') + '\n'); process.exit(0);
+  }
+  if (!isTTY) { process.stdout.write('非交互用法：--list | --class <归宿> --decision <动作> --reason "..." [--ttl 天] | --id <key> --decision <动作>\n'); process.exit(pendingOf().some(f => f.blocking) ? EX.BLOCK : EX.OK); }
+  D.runDisposeInteractive(repoRoot, all, { out: s2 => process.stdout.write(s2 + '\n') }).then(x => { process.stdout.write('本次处置 ' + x.acted + ' 条；累计 ' + x.decisions.entries.length + ' 条决定。\n'); process.exit(0); });
+}
+function cmdVerify(a, repoRoot) {
+  const res = runVerify(repoRoot, { ids: a.ids, testCmd: a.testCmd, noTest: a.noTest, trustRepo: a.trustRepo, rulesDir: a.rulesDir });
+  if (a.json) { process.stdout.write(JSON.stringify(res.json, null, 2) + '\n'); }
+  else {
+    process.stdout.write(res.report + '\n');
+    try { fs.mkdirSync(path.join(repoRoot, '.galamoth'), { recursive: true }); fs.writeFileSync(path.join(repoRoot, '.galamoth', 'verify-report.md'), res.report); process.stderr.write('\n[验收报告已写 .galamoth/verify-report.md]\n'); } catch (e) {}
+  }
+  process.exit(res.exitCode);
+}
+
+// —— 增量棘轮：galamoth baseline ——
+//  --write   把"当前所有 finding"拍成基线（fp→count），天然 shrink（重算覆盖）
+//  --show    对比当前 scan 与基线，列出 legacy / new 分桶（默认动作）
+//  --prune   从基线移除当前已消失（count=0）的指纹 —— 真·只紧不松
+//  --tighten <n>  显式把最老的 n 条 legacy 转成 new（重写基线删掉它们）→ §13.8④ 不自动炸
+function cmdBaseline(a, repoRoot) {
+  if (a.check) { const baseMod=require('../src/baseline'); const ic=baseMod.checkWithPrune(repoRoot, a.base, require('../src/dispose').loadDecisions(repoRoot)); if (ic.skipped) { console.log('基线完整性检查：跳过（'+ic.skipped+'）'); process.exit(0);} if (ic.ok) { console.log('✅ 基线检查通过'+(ic.note?'：'+ic.note:'')+(ic.approvedBy?'（审批：'+ic.approvedBy+'）':'')); process.exit(0);} console.log('⛔ 基线被改动且无审批（exit 30）：'); (ic.violations||[]).forEach(v=>console.log('  · '+v)); process.exit(30); }
+  const B = require('../src/baseline');
+  const { scanRepo } = require('../src/scan');
+  const g0 = g0Probe(repoRoot, { trustRepo: a.trustRepo, rulesDir: a.rulesDir });
+  if (g0.code !== 0 && g0.code !== 27) { process.stdout.write('⛔ G0 拒绝：' + g0.failureClass + '（exit ' + g0.code + '）\n'); process.exit(g0.code); }
+  const r = scanRepo(repoRoot, { suppressSet: loadSuppress(repoRoot), trustRepo: a.trustRepo, noEnhance: !!a.noEnhance, rulesDir: a.rulesDir });
+  const valid = (r.findings || []).filter(f => f.ruleId !== 'scan-skip' && f.disposition !== 'SKIPPED');
+
+  if (a.write) {
+    const doc = B.writeBaseline(repoRoot, valid, { baseRef: a.base || null, resetExpiry: !!a.resetExpiry });
+    if (!a.resetExpiry && doc.expires_at_reused) process.stdout.write('  到期锚点沿用既有基线（未过期，不刷新；要刷新用 --reset-expiry）\n');
+    process.stdout.write('galamoth baseline --write ✔\n');
+    process.stdout.write('  指纹 ' + doc.total_fingerprints + ' 个 / 出现 ' + doc.total_occurrences + ' 次；到期 ' + String(doc.expires_at).slice(0, 10) + '（到期只告警 main，不自动炸 PR）\n');
+    if (a.json) process.stdout.write(JSON.stringify({ verb: 'baseline', mode: 'write', ...doc }, null, 2) + '\n');
+    process.exit(0);
+  }
+
+  const bl = B.loadBaseline(repoRoot);
+  if (!bl) { process.stderr.write('无基线文件（.galamoth/baseline.json）。先跑 `galamoth baseline --write`。（exit 25）\n'); process.exit(25); }
+
+  if (a.prune) {
+    // shrink：重算当前 count，基线里当前 count=0 的删除；count 减少的下调
+    const cur = B.computeBaselineEntries(valid);
+    let removed = 0, downgraded = 0;
+    for (const fp of Object.keys(bl.entries)) {
+      const now = cur[fp] ? cur[fp].count : 0;
+      const was = bl.entries[fp].count || 0;
+      if (now === 0) { delete bl.entries[fp]; removed++; }
+      else if (now < was) { bl.entries[fp].count = now; downgraded += was - now; }
+    }
+    bl.total_fingerprints = Object.keys(bl.entries).length;
+    bl.total_occurrences = Object.values(bl.entries).reduce((x, e) => x + e.count, 0);
+    require('fs').writeFileSync(require('path').join(repoRoot, '.galamoth', 'baseline.json'), JSON.stringify(bl, null, 2) + '\n');
+    process.stdout.write('galamoth baseline --prune ✔  移除 ' + removed + ' 个已消失指纹，下调 ' + downgraded + ' 份（Shrink：修掉的不会永久占位）\n');
+    process.exit(0);
+  }
+
+  if (a.tighten) {
+    const n = parseInt(a.tighten, 10) || 1;
+    // 显式收紧：把出现次数最少的（最可能已修/最老）n 个 legacy 指纹从基线删掉 → 它们变 new
+    const ann = B.annotateRatchet(valid, bl);
+    const legacyFps = {};
+    for (const f of ann) if (f.ratchet && f.ratchet.bucket === 'legacy') legacyFps[f.ratchet.fp] = (legacyFps[f.ratchet.fp] || 0) + 1;
+    const sinceOf = fp => String((bl.entries[fp] && (bl.entries[fp].since || bl.entries[fp].first_seen)) || '9999');
+    const sorted = Object.keys(legacyFps).sort((x, y) => sinceOf(x).localeCompare(sinceOf(y)) || legacyFps[x] - legacyFps[y]); // 最老/最少出现先收紧（§13.8④）
+    const pick = sorted.slice(0, n < 1 ? 1 : n);
+    for (const fp of pick) delete bl.entries[fp];
+    bl.total_fingerprints = Object.keys(bl.entries).length;
+    require('fs').writeFileSync(require('path').join(repoRoot, '.galamoth', 'baseline.json'), JSON.stringify(bl, null, 2) + '\n');
+    process.stdout.write('galamoth baseline --tighten ✔  已把 ' + pick.length + ' 条 legacy 转为 new（下轮 scan 起阻断）。建议用专门清理 PR 提交。\n');
+    process.exit(0);
+  }
+
+  // 默认 --show：分桶对比
+  const ann = B.annotateRatchet(valid, bl);
+  const s = B.ratchetSummary(ann);
+  process.stdout.write('galamoth baseline --show  base_ref=' + (bl.base_ref || '-') + '  到期 ' + String(bl.expires_at).slice(0, 10) + '\n');
+  process.stdout.write('  存量 legacy ' + s.legacy + ' 条（不阻断） | 新债 new ' + s.fresh + ' 条（其中阻断 ' + s.freshBlocking + '）\n');
+  const news = ann.filter(f => f.ratchet && f.ratchet.bucket === 'new');
+  for (const f of news.slice(0, 30)) process.stdout.write('   🔴 NEW ' + f.ruleId + ' ' + f.file + ':' + f.line + '  第' + f.ratchet.index + '次出现(基线' + f.ratchet.baseCount + ')\n');
+  if (a.json) process.stdout.write(JSON.stringify({ verb: 'baseline', mode: 'show', ...s, baselineLoaded: true }, null, 2) + '\n');
+  // 到期只告警，不阻断（§13.8④）
+  if (bl.expires_at && new Date(bl.expires_at) <= new Date()) process.stderr.write('⚠ 基线已过期（' + String(bl.expires_at).slice(0, 10) + '）：请提专门的 tighten 清理 PR，本命令不自动炸 PR。\n');
+  process.exit(s.freshBlocking > 0 ? 1 : 0);
+}
+
+function dispatch(a, repoRoot) {
+  switch (a.verb) {
+    case 'baseline': return cmdBaseline(a, repoRoot);
+    case 'dispose': return cmdDispose(a, repoRoot);
+    case 'verify': return cmdVerify(a, repoRoot);
+    case 'doctor': return cmdDoctor(a, repoRoot);
+    case 'status': return cmdScanOrStatus(a, repoRoot, true);
+    case 'init': return cmdInit(a, repoRoot);
+    case 'ignore': return cmdIgnore(a, repoRoot);
+    case 'explain': return cmdExplain(a, repoRoot);
+    case 'diff': die(EX.NOT_IMPLEMENTED, 'galamoth diff：未实现（需baseline语义，见 W2 §13）→ exit 3'); return;
+    case 'apply': case 'fix': {
+    if (a.verb === 'fix' && !a.apply && !a.bundle) die(EX.NOT_IMPLEMENTED, 'galamoth fix：请指定 --bundle（离线包，已实现）或 --apply（OpenCode 自动修）');
+    if (a.bundle && !a.apply && a.verb === 'fix') return cmdFix(a, repoRoot);
+    const { runApply } = require('../src/apply');
+    if (!a.onlyDecided && require('fs').existsSync(require('../src/dispose').decisionsPath(repoRoot))) a.onlyDecided = true; // 有台账→只修 send_to_ai
+    const rb = runApply(a.target || process.cwd(), { onlyDecided: !!a.onlyDecided, unit: a.unit || 'file', engine: a.engine || (a.dryRun ? 'none' : (a.builtin ? 'builtin' : 'opencode')), rollback: a.rollback || process.env.GALAMOTH_ROLLBACK || undefined, model: a.model || 'opencode/big-pickle', testCmd: a.testCmd, noTest: a.noTest, dryRun: !!a.dryRun, trustRepo: !!a.trustRepo, timeoutMs: a.timeout ? parseInt(a.timeout, 10) * 1000 : 180000, rulesDir: a.rulesDir || path.join(__dirname, '..', 'rules') });
+    if (a.json) process.stdout.write(JSON.stringify(rb.json, null, 2) + '\n'); else process.stdout.write(rb.report + '\n');
+    try { const ap = require('path').join(a.target || process.cwd(), '.galamoth', 'apply-report.md'); require('fs').mkdirSync(require('path').dirname(ap), { recursive: true }); require('fs').writeFileSync(ap, rb.report); } catch (e) {}
+    process.exit(rb.exitCode); return;
+  }
+// fix 已在上面统一处理(a, repoRoot);
+    case 'version': process.stdout.write('galamoth ' + require('../package.json').version + ' (terms v' + TERMS_VERSION + ')\n'); process.exit(0); return;
+    case 'help': case null: {
+      const helpFile = path.join(__dirname, '..', 'references', '命令速查.md');
+      if (fs.existsSync(helpFile)) process.stdout.write(fs.readFileSync(helpFile, 'utf8'));
+      else process.stdout.write(`galamoth ${require('../package.json').version} —— 只读、离线、分诊式代码风险 triager
+
+用法: node bin/galamoth <命令> [选项] <仓库路径>
+
+命令:
+  scan <path>      只读分诊，出 7 类归宿 + verdict（--json / --with-evidence / --accept-terms）
+  doctor <path>    G0 前置体检（21/23/24/26/27）
+  status <path>    诚实表（coverage + counts），--json
+  init <path>      生成 rules/_meta/rules.lock（写 .galamoth/ 需 --confirm）
+  ignore <id>      登记豁免（必须 --reason --ttl --confirm）
+  explain <id>     讲清某条 finding 的归宿
+  dispose <path>   人工处置台账（--list / --interactive / --id <key> --decision / --class <归宿> --decision）
+  baseline <path>  增量棘轮（--write / --show / --prune / --tighten <n> / --check）
+  fix <path>       --bundle [--unit 1|file|class] 离线修复包；--apply --engine=builtin|opencode|none 自动修
+  verify <path>    验收（重扫 + 测试 + --ids 目标 BLOCK→PASS）
+  version / help   版本 / 本帮助
+
+常用选项: --accept-terms（CI/非交互声明已获授权） --trust-repo（仅可信本地仓） --json --with-evidence
+          --no-enhance --no-test --test-cmd <cmd> --ids <ruleId@file,...> --base <ref> --check-baseline
+          --rules-dir <dir>（含 _meta/rules.lock 的规则目录） --builtin（apply 用内置确定性修复）
+          --engine <none|opencode|builtin> --dry-run --unit <1|file|class> --rollback <soft|hard|none>
+退出码: 0 OK · 1 BLOCK · 2 ENV · 3 NOT_IMPLEMENTED · 4 FIX_ROLLED_BACK · 20 PARTIAL · 21 NOT_GIT
+        22 RULES_CHANGED · 23 UNSAFE_REPO · 24 RULES_TAMPERED · 25 NO_FINDINGS · 26 DIRTY_WORKTREE
+        27 NO_CONTAINER · 28 CONSENT_REQUIRED · 30 BASELINE_TAMPERED
+`);
+      process.exit(0); return;
+    }
+    case 'scan': default: return cmdScanOrStatus(a, repoRoot, false);
+  }
+}
+
+// 需要"先同意才能用"的动词（help/version 放行，让人能看帮助）
+const CONSENT_VERBS = ['scan', 'doctor', 'status', 'init', 'ignore', 'explain', 'diff', 'fix', 'verify', 'dispose', 'baseline'];
+
+function main() {
+  const a = parseArgs(process.argv);
+  const repoRoot = path.resolve(a.target);
+  if (CONSENT_VERBS.indexOf(a.verb) < 0) return dispatch(a, repoRoot);
+  // —— 首次使用同意门（28 CONSENT_REQUIRED 优先于一切仓库检查）——
+  ensureConsent(process.argv, repoRoot, (r) => {
+    if (!r.ok) {
+      if (a.json) process.stdout.write(JSON.stringify({ verb: a.verb, exitCode: 28, failureClass: 'CONSENT_REQUIRED', reason: r.reason, termsVersion: TERMS_VERSION }) + '\n');
+      process.stderr.write('⛔ CONSENT_REQUIRED（exit 28）：' + r.reason + '\n'
+        + '   首次使用请在交互终端运行 `galamoth scan .` 并键入 AGREE；\n'
+        + '   CI / 非交互场景请加 --accept-terms（= 调用方声明已获授权）或预置 ~/.galamoth/consent.json。\n');
+      process.exit(28);
+    }
+    if (!a.quiet && !a.json && r.rec && !r.already) { /* 刚同意，consent.js 已打印确认 */ }
+    // 仓库级 first-use 记录必须在 G0 通过后写：否则首次扫描（尤其指定子目录时）会自造脏文件触发 exit 26
+    if (!firstUseExists(repoRoot)) {
+      const pre = g0Probe(repoRoot, { trustRepo: a.trustRepo, rulesDir: a.rulesDir });
+      if (pre.code === 0 || pre.code === 27) recordRepoFirstUse(repoRoot, r.rec);
+    }
+    return dispatch(a, repoRoot);
+  });
+}
+// 信号：Ctrl-C=130, SIGTERM=143（都不算绿）
+process.on('SIGINT', () => { process.stderr.write('\ninterrupted (SIGINT)\n'); process.exit(130); });
+process.on('SIGTERM', () => { process.stderr.write('\nterminated (SIGTERM)\n'); process.exit(143); });
+main();

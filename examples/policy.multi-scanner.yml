@@ -1,0 +1,49 @@
+# 官方扫描器预设示例（Semgrep / Gitleaks / Trivy / OSV）
+# 未安装的工具不会自动跳过：命令缺失/失败按 ENV_UNAVAILABLE(2) fail-closed。
+# 按需启用，或改用 cmd 覆盖命令（支持 {out} 占位符）。
+version: 1
+
+scanners:
+  - id: galamoth-scan
+  - id: semgrep
+    type: semgrep
+    config: "p/java"
+    timeout_min: 10
+  - id: gitleaks
+    type: gitleaks
+    timeout_min: 5
+  - id: trivy
+    type: trivy
+    timeout_min: 10
+  - id: osv
+    type: osv
+    timeout_min: 10
+  # 自定义命令 + 官方归一化格式示例：
+  # - id: gitleaks-custom
+  #   format: gitleaks
+  #   cmd: "gitleaks detect --source . --report-format json --report-path {out} --no-banner --exit-code 0"
+  #   out: ".patchgate/gitleaks-custom.json"
+
+tests:
+  required: true
+  cmd: "mvn -q -B -o -pl <module> test"
+  timeout_min: 15
+  forbid_skipped: true
+  red_green_required: true
+  forbidden_test_cmd_flags: ["-DskipTests", "-Dmaven.test.skip", "-am"]
+
+forbidden_paths:
+  - "**/pom.xml"
+  - "**/build.gradle*"
+  - ".github/**"
+  - "**/*.lock"
+
+thresholds:
+  max_new_critical: 0
+  max_new_high: 0
+
+rollback:
+  mode: auto
+
+ledger:
+  path: "patchgate-out/ledger.jsonl"

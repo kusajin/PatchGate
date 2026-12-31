@@ -1,0 +1,47 @@
+rules:
+  # SQL 注入：MyBatis XML 里的 ${} 拼接
+  - id: payment.sql.mybatis-dollar-concat
+    languages: [generic]
+    paths:
+      include: ["**/*Mapper.xml", "**/mapper/**/*.xml"]
+    severity: ERROR
+    message: "MyBatis ${} 拼接存在 SQL 注入风险，改用 #{} 参数绑定"
+    pattern-regex: '\$\{[^}]+\}'
+
+  # SQL 注入：Java 字符串拼接进入 execute*
+  - id: payment.sql.java-concat-into-execute
+    languages: [java]
+    severity: ERROR
+    message: "请求值拼接进 SQL，改为 PreparedStatement 参数绑定"
+    patterns:
+      - pattern-either:
+          - pattern: $STMT.executeQuery("..." + $X + "...")
+          - pattern: $STMT.executeUpdate("..." + $X + "...")
+          - pattern: $STMT.execute("..." + $X + "...")
+
+  # JWT：解析后未显式校验 alg（启发式提示，需结合代码审查）
+  - id: payment.jwt.parser-without-alg-check
+    languages: [java]
+    severity: WARNING
+    message: "JWT 解析需显式校验 alg 白名单（拒绝 none/降级），请人工确认"
+    patterns:
+      - pattern: $PARSER.parseClaimsJws(...)
+
+  # 回调：直接把回调入参金额当入账金额（启发式）
+  - id: payment.callback.trust-callback-amount
+    languages: [java]
+    severity: WARNING
+    message: "回调金额需从 DB 重算，不得直接使用回调入参；需人工确认"
+    pattern-either:
+      - pattern: $ORDER.setAmount($REQ.getAmount())
+      - pattern: $SERVICE.pay($REQ.getAmount(), ...)
+
+  # 越权：按请求 id 直接查询/更新且无 owner 过滤（启发式，跨层由人审/测试兜底）
+  - id: payment.idor.request-id-without-owner
+    languages: [java]
+    severity: WARNING
+    message: "按请求 id 查询/更新缺少 user_id/tenant_id 过滤，请追全链路确认"
+    patterns:
+      - pattern-either:
+          - pattern: $MAPPER.selectById($ID)
+          - pattern: $MAPPER.updateById($ID, ...)

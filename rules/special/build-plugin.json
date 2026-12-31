@@ -1,0 +1,24 @@
+{
+  "axis_scope": "special",
+  "description": "G0 深查层：仓库自身的构建/配置是否可在 checkout/build 时执行任意代码。命中即 UNSAFE_REPO (exit 23)，不进常规 finding 流。",
+  "rules": [
+    {
+      "id": "build-antrun",
+      "pattern": "maven-antrun-plugin|<exec\\.maven\\.plugin|exec-maven-plugin",
+      "file_glob": ["**/pom.xml"],
+      "base_disposition": "SUSPICIOUS_BUILD",
+      "g0_exit": 23,
+      "severity": "HIGH",
+      "autofix": false
+    },
+    {
+      "id": "build-env-injection",
+      "pattern": "\\$\\{env\\.[A-Z_]+\\}|System\\.getenv",
+      "file_glob": ["**/pom.xml", "**/build.gradle"],
+      "base_disposition": "SUSPICIOUS_BUILD",
+      "g0_exit": 23,
+      "severity": "MED",
+      "autofix": false
+    }
+  ]
+}

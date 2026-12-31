@@ -1,0 +1,34 @@
+version: 1
+
+# 示例：外部扫描器为权威时，把内置启发式降级为 advisory（发现保留但不阻断），
+# 并对已知误报做带原因与过期时间的精确抑制（报告 suppressed 字段留痕，不静默消失）。
+scanners:
+  - id: galamoth-scan
+    mode: advisory
+  - id: cfd-audit
+    cmd: "node rules/audit.js"
+    out: ".patchgate/audit.sarif"
+    timeout_min: 2
+
+tests:
+  required: true
+  cmd: "mvn -q -B -o -pl module test"
+  timeout_min: 10
+  forbid_skipped: true
+  forbid_modify_existing_tests: true
+
+forbidden_paths:
+  - "**/pom.xml"
+  - "**/build.gradle*"
+  - ".github/**"
+  - "**/*.lock"
+
+thresholds:
+  max_new_critical: 0
+  max_new_high: 0
+
+suppressions:
+  - ruleId: secret-entropy
+    file: "**/MqNaming.java"
+    reason: "code-fragment literal misclassified as high-entropy secret"
+    expires: "2027-03-31"

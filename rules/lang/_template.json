@@ -1,0 +1,16 @@
+{
+  "_comment": "新增语言规则时复制本文件为 lang/<lang>/<lang>-rules.json，填 langs 与 rules 即可，无需改 classify.js。这就是'换语言=加目录'的架构承诺。",
+  "axis_scope": "lang",
+  "langs": ["REPLACE_ME"],
+  "rules": [
+    {
+      "id": "REPLACE_ME-ruleid",
+      "pattern": "REPLACE_ME_regex",
+      "file_glob": ["**/*.REPLACE_ME"],
+      "base_disposition": "NO_RED_BASELINE",
+      "severity": "MED",
+      "autofix": false,
+      "scenario_override": []
+    }
+  ]
+}

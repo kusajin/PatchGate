@@ -1,0 +1,11 @@
+{
+  "_comment": "resolve 模式目标 finding 清单模板（--findings examples/findings.manifest.json）；字符串为 ruleId@file，对象支持 ruleId/file/line",
+  "targets": [
+    "sqli-concat@src/main/java/demo/UserDao.java",
+    {
+      "ruleId": "tenant-leak",
+      "file": "src/main/java/demo/OrderService.java",
+      "line": 42
+    }
+  ]
+}

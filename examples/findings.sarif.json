@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "example-sast",
+          "rules": [
+            { "id": "sqli-concat", "shortDescription": { "text": "SQL 拼接注入" } }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "sqli-concat",
+          "level": "error",
+          "message": { "text": "示例目标 finding：查询使用字符串拼接 SQL" },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": { "uri": "src/main/java/demo/UserDao.java" },
+                "region": { "startLine": 17 }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

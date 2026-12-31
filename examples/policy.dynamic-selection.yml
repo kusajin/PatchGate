@@ -1,0 +1,33 @@
+# 动态选测示例 A：显式路径 -> 测试命令映射（mapping）
+# 适用：多模块 Maven/Gradle 仓库，模块边界清晰、希望精确控制每个模块的测试范围。
+# 关键安全语义：任何变更文件未命中任何 rule 时门禁 fail-closed（TEST_SELECTION_UNCOVERED），
+# 绝不静默少跑测试；所有选测命令同样受 forbidden_test_cmd_flags 约束。
+version: 1
+targets:
+  mode: diff
+tests:
+  required: true
+  timeout_min: 15
+  forbid_skipped: true
+  detect_weakened_tests: true
+  forbidden_test_cmd_flags: ["-DskipTests", "-Dmaven.test.skip", "-am"]
+  selection:
+    mode: mapping
+    max_cmds: 8
+    rules:
+      - when: ["cfd-services/payment-service/**"]
+        cmd: "mvn -q -B -o -pl cfd-services/payment-service test -Dtest=!*IntegrationTest,!*IT,!*ContainerTest -DfailIfNoTests=false"
+      - when: ["cfd-common-core/**"]
+        cmd: "mvn -q -B -o -pl cfd-common-core test -Dtest=!*IntegrationTest,!*IT,!*ContainerTest -DfailIfNoTests=false"
+      - when: ["cfd-common-api/**"]
+        cmd: "mvn -q -B -o -pl cfd-common-api test -Dtest=!*IntegrationTest,!*IT,!*ContainerTest -DfailIfNoTests=false"
+forbidden_paths:
+  - "**/pom.xml"
+  - "**/build.gradle*"
+  - ".github/**"
+  - "**/package-lock.json"
+  - "**/pnpm-lock.yaml"
+  - "**/yarn.lock"
+thresholds:
+  max_new_critical: 0
+  max_new_high: 0

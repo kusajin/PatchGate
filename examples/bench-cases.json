@@ -1,0 +1,19 @@
+[
+  {
+    "id": "sample-correct-fix",
+    "repo": ".",
+    "policy": "examples/policy.payment.yml",
+    "patch": "out/fix.diff",
+    "targets": "sqli-concat@UserDao.java",
+    "no_enhance": false
+  },
+  {
+    "id": "sample-ai-generated",
+    "repo": ".",
+    "policy": "examples/policy.payment.yml",
+    "findings": "out/targets.sarif.json",
+    "fix_cmd": "node my-ai-fix-runner.js",
+    "model": "my-ai-model",
+    "no_enhance": false
+  }
+]

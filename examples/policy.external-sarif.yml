@@ -1,0 +1,36 @@
+# 外部扫描器示例：在隔离 worktree 内运行任意输出 SARIF 2.1.0 的扫描器
+# 将 <cmd> 替换为实际命令（如 semgrep --sarif --output .patchgate/semgrep.sarif --config p/java ...）
+version: 1
+
+scanners:
+  - id: galamoth-scan
+  - id: semgrep
+    cmd: "semgrep scan --sarif --output .patchgate/semgrep.sarif --config p/java ."
+    out: ".patchgate/semgrep.sarif"
+    timeout_min: 10
+
+tests:
+  required: true
+  cmd: "mvn -q -B -o -pl <module> test"
+  timeout_min: 15
+  forbid_skipped: true
+  red_green_required: true
+  forbidden_test_cmd_flags: ["-DskipTests", "-Dmaven.test.skip", "-am"]
+
+forbidden_paths:
+  - "**/pom.xml"
+  - "**/build.gradle*"
+  - ".github/**"
+  - "**/package-lock.json"
+  - "**/pnpm-lock.yaml"
+  - "**/yarn.lock"
+
+thresholds:
+  max_new_critical: 0
+  max_new_high: 0
+
+rollback:
+  mode: auto
+
+ledger:
+  path: "patchgate-out/ledger.jsonl"

@@ -1,0 +1,10 @@
+# Keep line endings consistent across Windows/Linux/macOS runners.
+# rules/_meta/rules.lock hashes normalize CRLF -> LF, but LF checkout
+# avoids CRLF breaking shell entrypoints on POSIX runners.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.zip binary
+*.jar binary

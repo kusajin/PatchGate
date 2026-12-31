@@ -1,0 +1,77 @@
+{
+  "axis_scope": "lang",
+  "langs": [
+    "java"
+  ],
+  "rules": [
+    {
+      "id": "sqli-concat",
+      "pattern": "(Statement|prepareStatement|execute|executeQuery|executeUpdate)\\s*\\(.*[\"'].*(SELECT|INSERT|UPDATE|DELETE|FROM|WHERE).*[\"']\\s*\\+",
+      "file_glob": [
+        "**/*.java"
+      ],
+      "exclude_glob": [
+        "**/*Test.java",
+        "**/*Tests.java",
+        "**/*Spec.java",
+        "**/src/test/**"
+      ],
+      "base_disposition": "NO_RED_BASELINE",
+      "severity": "HIGH",
+      "autofix": false,
+      "scenario_override": [
+        {
+          "glob": "**/*Test.java",
+          "disposition": "FIXABLE_CANDIDATE",
+          "context": "test"
+        },
+        {
+          "glob": "**/*Dao*.java",
+          "disposition": "NO_RED_BASELINE",
+          "context": "dao"
+        },
+        {
+          "glob": "**/*Repository*.java",
+          "disposition": "NO_RED_BASELINE",
+          "context": "dao"
+        }
+      ],
+      "multiline_window": 4,
+      "window_sql_pattern": "(?i)(SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|FROM|WHERE)[^;]{0,120}\\+",
+      "window_sink_pattern": "(Statement|prepareStatement|execute|executeQuery|executeUpdate|executeBatch)\\s*\\("
+    },
+    {
+      "id": "xxe",
+      "pattern": "(DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory)\\s*\\.\\s*newInstance\\s*\\(",
+      "file_glob": [
+        "**/*.java"
+      ],
+      "base_disposition": "NO_RED_BASELINE",
+      "severity": "HIGH",
+      "autofix": false,
+      "scenario_override": []
+    },
+    {
+      "id": "deserialization",
+      "pattern": "new\\s+ObjectInputStream\\s*\\(|\\.readObject\\s*\\(\\s*\\)",
+      "file_glob": [
+        "**/*.java"
+      ],
+      "base_disposition": "NO_RED_BASELINE",
+      "severity": "HIGH",
+      "autofix": false,
+      "scenario_override": []
+    },
+    {
+      "id": "weak-crypto",
+      "pattern": "(MessageDigest\\.getInstance\\s*\\(\\s*[\"'](MD5|SHA-1|SHA1)[\"']|Cipher\\.getInstance\\s*\\(\\s*[\"'][^\"']*(DES|ECB)[^\"']*[\"'])",
+      "file_glob": [
+        "**/*.java"
+      ],
+      "base_disposition": "NO_RED_BASELINE",
+      "severity": "MED",
+      "autofix": false,
+      "scenario_override": []
+    }
+  ]
+}

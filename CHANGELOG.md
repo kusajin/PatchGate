@@ -1,0 +1,121 @@
+# PatchGate 变更日志（CHANGELOG）
+
+- 格式：按日期倒序，每条写「做了什么 / 为什么 / 验证」。
+- 版本号：`package.json` 暂沿用 `0.2.26`（种子工程来源版本），未正式发版；本文档按日期记录变更，待正式发版时再对齐语义化版本。
+
+---
+
+## 2026-12-31
+
+### 仓库形态决策（ADR-017）
+- 用户决策：**PatchGate 独立成新仓库，不合并进 CFD**；CFD 上 PR #1/#2 仅作历史验证快照，PR #5 为 CFD 自身 CI 修复、与门禁无关。
+- 文档同步：ADR-017、PRD §16 开放问题 5、ROADMAP 近期项 1 与开放问题 5、PROGRESS 已知边界 1/7。
+
+### 变异测试反假测试（ROADMAP 中期项 9，ADR-016）
+- `src/patchgate/mutation.js`：仅对补丁新增的非测试代码行做 6 类字符串外语义变异，逐个在隔离 worktree 中运行已选测试命令，输出 `test effectiveness score`（killed/survived/errors）。
+- `policy.js` + `schema/policy.schema.json`：`tests.mutation`（enabled / max_mutants / min_score / timeout_min / mode）严格校验，默认关闭。
+- `gate.js`：新增 `mutation` 阶段事件；`enforce` 模式得分低于阈值 → FAIL exit 7 `MUTATION_SCORE_LOW`；全部变异体环境不可用 → `ENV_UNAVAILABLE(2)` fail-closed；`advisory` 仅报告。
+- `report.js` + `ci/pr-summary.js`：报告与 PR 评论展示 score/阈值/存活变异体。
+- `test/patchgate.test.js` 新增 8 条断言（纯函数/解析/生成/执行/weak enforce/advisory/strong enforce/策略校验）→ 174/0。
+- 新增 `examples/policy.mutation.yml`、`docs/变异测试.md`；文档同步 ROADMAP、PROGRESS、README、ARCHITECTURE、ADR-016。
+
+### MCP / agent-native 分发入口（ROADMAP 中期项 11，ADR-015）
+- `src/patchgate/mcp.js` + `scripts/patchgate-mcp.js`：零依赖 MCP stdio 服务端（JSON-RPC 2.0，`2024-11-05`），6 个工具 `patchgate_policy_check` / `patchgate_brief` / `patchgate_run` / `patchgate_diagnose` / `patchgate_ledger_stats` / `patchgate_version`；不含任意 `--fix-cmd` 执行入口，stdout 严格 JSON-RPC、日志走 stderr。
+- `package.json` 新增 `npm run mcp`；新增 `examples/mcp-config.json` 与 `docs/MCP-接入.md`（含代理工作流、安全边界、连通性自检）。
+- `test/patchgate.test.js` 新增 8 条断言（协议握手/通知/错误码、tools/list 安全约束、6 工具调用、stdio 端到端与 parse error、入口文件）→ 166/0。
+- 文档：ADR-015、ROADMAP 中期项 11、PROGRESS、README FR-18、`docs/ARCHITECTURE.md`。
+
+### Ed25519 非对称台账签名（ROADMAP 中期项 7，ADR-014）
+- `src/patchgate/ledger.js`：新增 `generateKeypair()` / `keyFingerprint()` / `signEd25519()` / `verifyEd25519()` / `resolveKeyMaterial()`；`appendLedger()` 支持 `privateKey`（PEM 内容或路径）写 `sig_alg: ed25519`，`verifyLedger()` 支持 `publicKey` 验签；保留 HMAC-SHA256 并允许同一台账混合两种算法（迁移期）；缺对应验签材料按 fail-closed 报错。
+- `src/patchgate/gate.js`：`PATCHGATE_LEDGER_PRIVKEY` 优先于 `PATCHGATE_LEDGER_KEY`，私钥不入 policy/报告/台账。
+- `bin/patchgate`：新增 `ledger keygen [--out <dir>] [--json]`（私钥 0600 / 公钥 0644 + sha256 指纹）；`ledger verify` 新增 `--public-key` / `--pubkey-env`（默认 `PATCHGATE_LEDGER_PUBKEY`）。
+- 测试：`test/patchgate.test.js` 新增 5 条断言（keygen、Ed25519 签名且私钥不落盘、正确/错公钥、CLI 两路径、HMAC+Ed25519 混合链），共 158/0；保留既有 HMAC 回归（无密钥只验哈希链行为兼容）。
+- 文档：ADR-014、ROADMAP 中期项 7、PROGRESS、README FR-13、QUICKSTART、ARCHITECTURE。
+
+---
+
+## 2026-12-30
+
+### 测试跨平台修复（检修）
+- 新增 `test/shell.js`：定位 POSIX shell（Windows 自动探测 Git for Windows 的 `bin/sh.exe` / `usr/bin/sh.exe`，再回退 `$SHELL` 与 PATH 的 `sh`）；`test/sqlrw.test.js`、`test/autofix.test.js`、`test/integ.js` 改用该 helper，修复 `sh` 不在 PATH 时夹具仓库未初始化、扫描为空导致崩溃的问题。
+- `test/integ.js`：修复 T-INTEG-12「无 LEAK 类」分支引用未定义变量（`rr`/`wroteIgnore`/`isExpired`）的 ReferenceError。
+- `test/run.js`：T-VERIFY-B/D 的 `--test-cmd=true/false` 改为 `node --version` / `node -e "process.exit(1)"`，兼容 Windows cmd（无 true/false 内建命令）。
+- 验证：`npm test` 全量 exit 0（sqlrw 16/0、run 124/0、enh 45/0、builtin 8/0、dispose-ext 3/0、ratch3 7/0、ci 14/0、regress 24/0、patchgate 150/0）。
+
+### 动态选测子目录修复与 CFD 配置实测（ROADMAP 近期项 2 推进）
+- `gate.js`：`--repo` 指向 git 子目录时，动态选测按 effRoot 相对路径定位模块/测试类（diff 路径仍为仓库根相对）。
+- `test-selection.js`：`auto` 模式下变更文件属于聚合根模块（`.`）时走 `fallback_cmd`，无 fallback 则 fail-closed（不再生成 `-pl` 空参数命令）。
+- `ledger.js`：锁文件竞争在 Windows delete-pending 时可能抛 `EPERM/EACCES/ENOENT`，与 `EEXIST` 一并按竞争重试。
+- `test/patchgate.test.js`：新增 3 条回归断言（子目录 auto 选测、聚合根无 fallback fail-closed、有 fallback 走 fallback）→ 153/0；并发台账用例补充 writer 错误输出便于定位偶发失败。
+- CFD 配置草案（本地临时克隆 `<tmp>/cfd-pg-dynsel`，分支 `patchgate-dynsel`，未提交/未推送）：`patchgate.yml` 切换为 `tests.selection.mode: auto`（`module_marker: pom.xml`、`cmd_template: mvn -B -pl {module} test -Dtest={tests} -DfailIfNoTests=false`、`fallback_cmd` 跑 cfd-common-core 5 个测试类），workflow 改 `repo: backend`，并同步 vendored `tools/patchgate/`。
+- 真实 CFD 克隆本地实测（3 场景 PASS + 1 负向）：多模块补丁（`MqNaming.java` + `PaymentRouteScorer.java`）→ 自动选出 2 条模块测试命令，15 用例通过（59s）；无对应 `*Test` 的 `UserContext.java` → `-Dtest=*` 跑 cfd-common-core 全量 23 用例（27s）；`backend/README.md` → `fallback_cmd` 23 用例（27s）；`backend/src/checkstyle/checkstyle.xml` → `FORBIDDEN_PATH` exit 7（27s）。
+- 已推送 `kusajin/CFD` 分支 `patchgate-pr-gate`（commit `63351d35`），PR #2 远端 run `52737778711` **PASS exit 0**：`test_selection.mode=auto` 产出 1 条 `fallback` 命令，真实 Maven 23 用例通过、无违规、无新增高危；PR 评论 `✅ PASS`、commit status `PatchGate/verify=success`、artifact `patchgate-report` 9445 bytes、台账 `mr_id=2`。同 commit `CI` workflow 失败于存量 `Checkstyle & PMD` 步骤（`a865a532` 同样失败）。
+- 远端模块级 auto 选测验证（探针 PR #4 `patchgate-dynsel-probe`，改 `MqNaming.java` + `PaymentRouteScorer.java`，验证后已关闭未合并、分支已删）：首次 run `52740530805` FAIL exit 4——fresh GitHub runner 无 `com.cfd:*` 本地快照，`-pl payment-service` 单独执行报 `Could not find artifact com.cfd:cfd-common-core:jar:1.0.0-SNAPSHOT` 等；修复为 `cmd_template: mvn -B -pl {module} -am test -Dtest={tests} -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false` 且 `forbidden_test_cmd_flags` 移除 `-am`（本地先遇上游模块 `No tests matching pattern ... were executed`，补 surefire flag 后本地多模块 15 用例 PASS 98s）。修复后 run `52741443866` **PASS exit 0**：auto 选出 3 条命令（`fallback` 23 + `cfd-common/cfd-common-core` `MqNamingTest` + `cfd-services/payment-service` `PaymentRouteScorerTest`），`Tests run=38 Skipped=0`，PR 评论 `✅ PASS`、status `PatchGate/verify=success`、artifact 10124 bytes、台账 `mr_id=4`。
+- 同一修复已推进 `patchgate-pr-gate`（commit `9a258ce2`），PR #2 复跑 run `52742020657` **PASS exit 0**（`fallback` 23 用例，policy sha256 `94a204ba…`，`run_id=20261230113829-6b68b5`，artifact 9509 bytes，台账 `mr_id=2`）。
+- CFD 存量 CI 修复 PR #5（分支 `fix/ci-tenant-tests`，基于 `main` `92616330`，commit `0db14280` + `f6838e42` + `cd59cc61`，29 文件 +260/−9）：`ci.yml` 静态分析改走 `test-compile` 生命周期（fresh runner 可解析同仓 SNAPSHOT）、SpotBugs 步骤前置 `test-compile`、`setup-node` 补 `cache-dependency-path: frontend/package-lock.json`；8 个服务模块新增 `LegacyTenantContextExtension`（旧默认租户 1L/null 用户语义）；`CacheGuardAspect` 匿名上下文改用租户占位 `none`；`LogicDeleteTest` 注册 `CfdMetaObjectHandler`；`MybatisPlusAutoConfiguration` 补 `OptimisticLockerInnerInterceptor`。本地模拟 fresh maven repo 全量测试 38 模块全绿（4m44s）；远端 CI run `52867075124` **success**（build-and-test 11m25s + frontend-check 48s）。
+
+### 文档体系
+- 新增 `PROGRESS.md`（进度总览：能力表、真实远端验证、已知边界）。
+- 新增 `ROADMAP.md`（后续计划与长期发展规划：阶段路线、近期/中期/长期三档、壁垒分层、开放问题）。
+- 新增 `DECISIONS.md`（ADR 决策记录，ADR-001 ~ ADR-013）。
+- 新增 `docs/QUICKSTART.md`（5 步接入新项目）。
+- `README.md` 顶部加 `PROGRESS.md`/`ROADMAP.md` 入口；目录树补新文件；结尾过期「下一步」改为指向 `ROADMAP.md`。
+- 修正 `ROADMAP.md` 内部引用错位（§1 → §2.3）。
+
+### 误报治理（P0-1，FR-16）
+- 内置 `secret-entropy` 新增代码片段过滤（三元/拼接/正则字面量/带空白片段），新增 `_hasCjk`、`_isPlaceholder`、`scanStringLiterals`。
+- `rules/common/secret.json` 的 `secret-hardcoded` 正则收紧（`[^"'\s]{6,}`），避免中文说明串误报。
+- policy 新增 `suppressions[]`（ruleId/file glob + line/reason/expires，报告 `suppressed` 留痕）与 `scanners[].mode: enforce|advisory`。
+- `test/enh.test.js` 新增 T-FP-39/40/41/42 → 45/0。
+
+### 真实 CI 试运行（P0-2）与远端 PR 门禁
+- 本地 CI 试运行脚本 `scripts/ci-trial.js`：真实 CFD 克隆上 PASS/作弊/无效目标/缺报告四场景全通过。
+- 真实 GitHub Actions（`kusajin/CFD`）：
+  - PR #1 机制验证通过（修复 composite action 路径错误 + POSIX 大 JSON 截断）。
+  - PR #2 diff 模式 PR 门禁通过（修复 `rules.lock` CRLF/LF 跨平台摘要不一致；升级为真实 scoped Maven 测试；固定 JDK 17；补测试失败诊断输出；修复脱敏漏洞）。
+  - PR #3 违规探针（已关闭）：暴露并修复 composite action 两个 FAIL 路径缺陷（FAIL 时评论/status 被跳过；真实 exit 7 被降级为 3）。
+- 最终 PR #2 run `52670848204` success；PR #3 run `52662181062` FAIL exit 7 正确。
+
+### PR diff 模式（FR-17）
+- 新增 `targets.mode: diff`：任意 PR diff 校验「无新增高危 + 测试通过 + 无策略违规」；显式目标仍走补丁前命中校验。
+- 配套 `examples/policy.pr-diff.yml`、`ci/github-actions/example-pr-gate.yml`。
+
+### 提准闭环与 A/B 基准（FR-14 / FR-15）
+- `patchgate brief`（脱敏证据简报）、`diagnose`（结构化失败诊断）、`loop`（有界重试 + 熔断）、`ledger stats`（提准度量）。
+- `patchgate bench`（同一补丁双跑 A/B：直合 vs 门禁）。
+- 真实 CFD A/B：3 缺陷 × 3 变体 → 直合 9/9、门禁 3/9、拦截 6/9、误拒 0。
+
+### 台账与签名（FR-13）
+- JSONL 哈希链 + HMAC-SHA256 签名；`ledger list/verify/stats`；记录 `checks`/`loop_id`/`round`。
+
+### 测试
+- `test/patchgate.test.js` 增至 99 断言；`test/enh.test.js` 45 断言；根仓库 `npm test` 全通过。
+
+### 工程加固与提准工具链（2026-12-30 续）
+- 核心代码审查修复 10 项缺陷（新增高危按计数差、台账写失败 fail-closed、禁用测试标志统一、pack 安全不变量透传、默认锁路径、重命名测试文件绕过、注释断言抵消、多模块 Skipped 汇总、pack 禁改标志合并、目标过宽子串匹配），并收口 3 项遗留风险（台账跨进程文件锁、`suppressions[].expires` 严格校验 fail-closed、测试超时杀整棵子进程树）。
+- 新增 `tests.selection` 动态选测（`mapping`/`auto`）、findings 来源模板、多日 MR 台账观测（`--mr` / `ledger label` / `ledger observe` / 误报标注 sidecar / CI 注入 MR ID）。
+- 新增 `patchgate cross` 多模型交叉验证与 `policy.models` 约束（FR-09）：多 fixer 同门禁、独立 verifier 只可否决、fail-closed、补丁共识与置信度矩阵；文档见 `docs/多模型交叉验证.md`，示例见 `examples/cross-spec.yml`。
+- 新增一键脚本 `scripts/cross.js`（+ `cross.sh` / `cross.cmd` / `npm run cross`）：默认 spec/out/ledger、`--init` 模板复制、环境变量配置、摘要与产物路径输出、退出码透传；+3 条回归断言（`patchgate 150/0`）。
+
+---
+
+## 2026-12-29
+
+### MVP 实现（FR-01 ~ FR-10）
+- 新建 `PatchGate/` 种子工程，复制可复用 galamoth v0.2.26 代码/测试/规则/agents/CI。
+- 实现 `patchgate run`：隔离 git worktree、策略即代码（零依赖 YAML + JSON Schema）、目标级前/后扫描、测试执行与防假绿、红→绿回放、防乱改、裁决与回滚、JSON/MD 报告、`payment-v0` pack。
+- 外部扫描器 SARIF 适配 + 官方预设（semgrep/gitleaks/trivy/osv）；fail-closed。
+- 报告脱敏、PR 摘要、GitHub/GitLab CI 模板。
+- 真实 CFD 克隆上的端到端验证（PASS / 作弊 FAIL / 无效目标 FAIL / 缺报告 fail-closed）。
+
+### 种子工程搭建
+- 复制 `src/`、`rules/`、`agents/`、`ci/`、`test/`、`docs/` 到 `PatchGate/`。
+- 新建 `PatchGate/README.md`、`package.json`；继承测试通过。
+
+---
+
+## 2026-12-28 及之前（背景）
+
+- 审计 `docs/CFD-审计修复闭环_总汇与操作流程.md`：修正错误诊断（verify 认 `decisions.json`）、版本号 `v0.2.25 → v0.2.26`、补充雷A/B/C 与 AI 准确性规则。
+- 创建 `docs/PRD-PatchGate-AI改码独立验收门.md`（扩展至 §31）。
+- 创建 `PatchGate/` 目录并放入 PRD 与可复用代码。

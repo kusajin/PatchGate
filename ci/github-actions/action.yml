@@ -1,0 +1,137 @@
+name: 'PatchGate — AI Patch Independent Verification Gate'
+description: '在隔离 worktree 中对 AI 补丁做目标级复扫、真实验证、防乱改检查与自动回滚；fail-closed。'
+author: 'PatchGate'
+
+inputs:
+  patch:
+    description: 'unified diff 文件路径（相对 $GITHUB_WORKSPACE）'
+    required: true
+  policy:
+    description: 'policy.yml 路径（默认 <repo>/patchgate.yml）'
+    required: false
+    default: ''
+  targets:
+    description: '目标 finding，逗号分隔 ruleId@file（与 findings 二选一）'
+    required: false
+    default: ''
+  findings:
+    description: '目标 finding 文件（SARIF 2.1.0 或 manifest JSON）'
+    required: false
+    default: ''
+  repo:
+    description: '目标仓库路径（默认当前工作区）'
+    required: false
+    default: '.'
+  base:
+    description: '补丁基线 ref'
+    required: false
+    default: 'HEAD'
+  report-dir:
+    description: '报告与台账输出目录（将作为 CI artifact 上传）'
+    required: false
+    default: 'patchgate-out'
+  ledger:
+    description: 'JSONL 台账路径（默认 <report-dir>/ledger.jsonl）'
+    required: false
+    default: ''
+  github-token:
+    description: '用于 PR 评论与 commit status 的 token'
+    required: false
+    default: ${{ github.token }}
+  node-version:
+    description: 'Node.js 版本'
+    required: false
+    default: '20'
+
+outputs:
+  verdict:
+    description: 'PASS 或 FAIL'
+    value: ${{ steps.gate.outputs.verdict }}
+  report-json:
+    description: 'report.json 路径'
+    value: ${{ steps.gate.outputs.report-json }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: PatchGate run (fail-closed)
+      id: gate
+      shell: bash
+      continue-on-error: true
+      env:
+        PG_BIN: ${{ github.action_path }}/../../bin/patchgate
+        PG_PATCH: ${{ inputs.patch }}
+        PG_POLICY: ${{ inputs.policy }}
+        PG_TARGETS: ${{ inputs.targets }}
+        PG_FINDINGS: ${{ inputs.findings }}
+        PG_REPO: ${{ inputs.repo }}
+        PG_BASE: ${{ inputs.base }}
+        PG_OUT: ${{ inputs.report-dir }}
+        PG_LEDGER: ${{ inputs.ledger }}
+        PG_MR: ${{ github.event.pull_request.number || github.ref_name }}
+      run: |
+        set -u
+        mkdir -p "$PG_OUT"
+        ARGS=(run --repo "$PG_REPO" --patch "$PG_PATCH" --base "$PG_BASE" --report "$PG_OUT/report.json" --ledger "${PG_LEDGER:-$PG_OUT/ledger.jsonl}" --json)
+        [ -n "${PG_MR:-}" ] && ARGS+=(--mr "$PG_MR")
+        [ -n "$PG_POLICY" ] && ARGS+=(--policy "$PG_POLICY")
+        [ -n "$PG_TARGETS" ] && ARGS+=(--targets "$PG_TARGETS")
+        [ -n "$PG_FINDINGS" ] && ARGS+=(--findings "$PG_FINDINGS")
+        # GitHub composite bash 默认 -e；先关闭 errexit 以捕获真实门禁退出码，避免 FAIL 时 shell 提前退出、丢掉 exit.txt
+        set +e
+        node "$PG_BIN" "${ARGS[@]}" > "$PG_OUT/report.stdout.json"
+        CODE=$?
+        set -e
+        echo "$CODE" > "$PG_OUT/exit.txt"
+        if [ -f "$PG_OUT/report.json" ]; then
+          VERDICT=$(node -e "try{console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).verdict||'FAIL')}catch(e){console.log('FAIL')}" "$PG_OUT/report.json")
+        else
+          VERDICT=FAIL
+        fi
+        echo "verdict=$VERDICT" >> "$GITHUB_OUTPUT"
+        echo "report-json=$PG_OUT/report.json" >> "$GITHUB_OUTPUT"
+        echo "PatchGate verdict=$VERDICT exit=$CODE"
+        exit 0
+
+    - name: Upload PatchGate report artifact
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: patchgate-report
+        path: ${{ inputs.report-dir }}
+        if-no-files-found: warn
+
+    - name: PR comment and commit status
+      if: always() && github.event_name == 'pull_request'
+      shell: bash
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PG_SUMMARY: ${{ github.action_path }}/../pr-summary.js
+        PG_OUT: ${{ inputs.report-dir }}
+        PG_REPO_FULL: ${{ github.repository }}
+        PG_SHA: ${{ github.event.pull_request.head.sha }}
+        PG_PR: ${{ github.event.pull_request.number }}
+        PG_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        # pr-summary 对 FAIL / 缺报告按设计返回 3；此处吞掉其退出码，确保后续 status 与 PR 评论仍能发布，
+        # 最终 fail-closed 由下面独立步骤按 exit.txt 强制执行。
+        node "$PG_SUMMARY" --report "$PG_OUT/report.json" --out "$PG_OUT/pr-comment.md" >/dev/null || true
+        CODE=$(cat "$PG_OUT/exit.txt" 2>/dev/null || echo 3)
+        STATE=success; [ "$CODE" = "0" ] || STATE=failure
+        gh api "repos/$PG_REPO_FULL/statuses/$PG_SHA" -f state="$STATE" -f context="PatchGate/verify" -f description="PatchGate $STATE (exit $CODE)" -f target_url="$PG_RUN_URL" >/dev/null || true
+        gh pr comment "$PG_PR" --body-file "$PG_OUT/pr-comment.md" >/dev/null || true
+
+    - name: Enforce gate result (fail-closed)
+      shell: bash
+      env:
+        PG_OUT: ${{ inputs.report-dir }}
+      run: |
+        CODE=$(cat "$PG_OUT/exit.txt" 2>/dev/null || echo 3)
+        echo "PatchGate final exit=$CODE"
+        exit "$CODE"

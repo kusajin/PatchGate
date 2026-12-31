@@ -1,0 +1,15 @@
+{
+  "$schema": "galamoth/rules-meta/v0.1",
+  "description": "归宿判定顺序：finding 级，自上而下第一个命中即停。共 7 项（含 FLAKY_BASELINE），v0.1 静态层遇 flaky 输出 DEFERRED-TO-v0.2。blocking 以 classify.js defaultBlocking 为准：没决定=阻断（NO_RED_BASELINE/FIXABLE_CANDIDATE 默认阻断，仅当 decisions.json 有未过期的 clearing 决定才解除）。",
+  "snapshot-date": "2026-12-28",
+  "order": [
+    { "rank": 1, "when": "ruleId 匹配 secret-*", "disposition": "LEAK", "blocking": true, "note": "恒阻断，不进自动修复循环" },
+    { "rank": 2, "when": "ruleId == cve-dependency 且版本 < CVE 最低安全版本", "disposition": "CVE_DEPENDENCY", "blocking": true, "note": "给升级草稿，不自动改 pom" },
+    { "rank": 3, "when": "finding 在 .galamoth/suppress.json 且未过期", "disposition": "SUPPRESSED", "blocking": false },
+    { "rank": 4, "when": "ruleId 属 style/lint 类", "disposition": "STYLE", "blocking": false },
+    { "rank": 5, "when": "sink 所在类有 *Test/*Spec 且含断言", "disposition": "FIXABLE_CANDIDATE", "blocking": true, "note": "没决定=阻断（§12.2）；仅 decisions.json 未过期 clearing 决定可解除" },
+    { "rank": 6, "when": "无任何测试引用该 sink", "disposition": "NO_RED_BASELINE", "blocking": true, "note": "没决定=阻断（§12.2）；仅 decisions.json 未过期 clearing 决定可解除" },
+    { "rank": 7, "when": "疑似 flaky（时红时绿，静态判不出）", "disposition": "FLAKY_BASELINE", "blocking": false, "v0_1_behavior": "DEFERRED-TO-v0.2" }
+  ],
+  "fallback_if_no_match": "CLASSIFIER_BUG_exit5"
+}

@@ -1,0 +1,21 @@
+# 多模型交叉验证示例（patchgate cross --spec examples/cross-spec.yml）
+# 流程：多个 fixer 模型在各自隔离 worktree 生成候选补丁 → 同一确定性 PatchGate 门禁判定
+#       → 可选独立 verifier 模型对「门禁已通过」的候选追加复核（只可否决，不可翻绿）
+# 模板变量：{{brief_file}} {{patch_file}} {{report_file}} {{worktree}} {{targets}}
+#           {{case_id}} {{model_id}} {{out_dir}} {{verifier_model}}
+version: 1
+models:
+  - id: fixer-a
+    fix_cmd: 'node my-fix-runner.js --model model-a --brief "{{brief_file}}" --worktree "{{worktree}}"'
+  - id: fixer-b
+    fix_cmd: 'node my-fix-runner.js --model model-b --brief "{{brief_file}}" --worktree "{{worktree}}"'
+verifier:
+  id: independent-reviewer
+  cmd: 'node my-review-runner.js --patch "{{patch_file}}" --report "{{report_file}}" --targets "{{targets}}"'
+cases:
+  - id: sample-cross
+    repo: "."
+    policy: "examples/policy.payment.yml"
+    findings: "examples/findings.manifest.json"
+    targets: "sqli-concat@UserDao.java"
+    no_enhance: false
