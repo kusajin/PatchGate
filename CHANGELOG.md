@@ -7,6 +7,12 @@
 
 ## 2026-12-31
 
+### 独立仓库首次发布（`kusajin/PatchGate`）
+- 按 ADR-017 将本地 PatchGate 工作目录初始化为独立 git 仓库并推送 `main`（首 commit `fd6a5de`），目标仓库 `https://github.com/kusajin/PatchGate.git`。
+- 新增独立仓库卫生文件：`.gitignore`（排除 `.backup/`、`.workbuddy/`、`.galamoth/`、运行产物）、`.gitattributes`（统一 LF 避免跨平台 CRLF 破坏 shell 入口与 `rules.lock`）、`.github/workflows/ci.yml`（Node 20 跑 `policy check` / `pack validate` / `npm test`）。
+- 发布前清理：README/文档/agents/报告中的本机绝对路径改为占位符；`scripts/cfd-real-ab.js` 与 `scripts/cfd-ab-bench.js` 默认路径改为 `CFD_REPO` 或临时目录/当前目录；`README.md` 顶部与末尾段从"复制种子工程"重写为独立仓库定位；`package.json` 增加 repository/homepage、更新描述。
+- 发布前校验：全量 `npm test` 通过（`test/patchgate.test.js` 174/0），绝对路径与密钥扫描零命中；许可证仍未决定（`package.json` 保持 `UNLICENSED`），版本号暂沿用 `0.2.26`。
+
 ### 仓库形态决策（ADR-017）
 - 用户决策：**PatchGate 独立成新仓库，不合并进 CFD**；CFD 上 PR #1/#2 仅作历史验证快照，PR #5 为 CFD 自身 CI 修复、与门禁无关。
 - 文档同步：ADR-017、PRD §16 开放问题 5、ROADMAP 近期项 1 与开放问题 5、PROGRESS 已知边界 1/7。

@@ -1,6 +1,6 @@
 # PatchGate 进度总览（PROGRESS）
 
-- 更新：2026-12-30
+- 更新：2026-12-31
 - 用途：单一入口的「现在到哪了 / 下一步做什么」。详细设计见 `docs/PRD-PatchGate-AI改码独立验收门.md`，实测记录见 `reports/ci-trial-report.md`，使用说明见 `README.md`。
 
 ## 一句话定位
@@ -48,7 +48,7 @@ PatchGate 是模型无关的 **AI 改码独立验收门**：对任意 AI 补丁�
 
 ## 已知边界 / 诚实声明
 
-1. **决策：PatchGate 独立新仓库，不合并进 CFD（ADR-017）**：`kusajin/CFD` 的 PR #1/#2 仅作历史验证用途，仍 open；其分支中的 `tools/patchgate/` 与 workflow 的关闭/清理方式待定，PR #5（CFD 自身 CI 修复）与门禁无关、单独处置。
+1. **决策：PatchGate 独立新仓库，不合并进 CFD（ADR-017）**：已在 `https://github.com/kusajin/PatchGate.git` `main` 完成首次发布（commit `fd6a5de`，含独立 CI workflow、`.gitignore`/`.gitattributes`、清理本机路径）；许可证与正式版本号待定（`UNLICENSED` / `0.2.26`）。`kusajin/CFD` 的 PR #1/#2 仅作历史验证用途，仍 open；其分支中的 `tools/patchgate/` 与 workflow 的关闭/清理方式待定，PR #5（CFD 自身 CI 修复）与门禁无关、单独处置。
 2. **diff 模式不证明修对了缺陷**：只证明该 diff 在策略范围内未引入新债；合并前仍需人审。
 3. **CFD 动态选测远端已验证 fallback 与模块级 auto 选测，但尚未经真实业务 PR**：`patchgate.yml`（`auto` 选测，`cmd_template` 含 `-am` + `-Dsurefire.failIfNoSpecifiedTests=false`）+ workflow `repo: backend` + 同步后的 vendored `tools/patchgate/` 已推送 `kusajin/CFD` 分支 `patchgate-pr-gate`（commit `63351d35` + `9a258ce2`），PR #2 run `52742020657` PASS exit 0（1 条 `fallback` 命令，23 用例）；探针 PR #4（改 `MqNaming.java` + `PaymentRouteScorer.java`，已验证并关闭未合并、分支已删）run `52741443866` PASS exit 0（3 条命令：`fallback` + `cfd-common/cfd-common-core` + `cfd-services/payment-service`，38 用例）。首次远端 run `52740530805` 暴露：fresh runner 无 `com.cfd:*` 本地快照，`-pl payment-service` 单独跑无法解析同仓兄弟模块，必须 `-am` 从 reactor 构建依赖（且上游模块需 `-Dsurefire.failIfNoSpecifiedTests=false`）。同 commit 的 `CI` workflow 曾失败于 `Checkstyle & PMD` 步骤（存量问题）：根因是 `validate` 阶段 `pmd:check` 在 fresh runner 缺 `com.cfd:*` SNAPSHOT 依赖解析失败，且 `92616330` 将 `UserContextHolder.tenantId()` 改为未绑定即抛异常后，CFD 仓 8 个服务模块及 `cfd-common-web/mybatis` 的存量测试夹具未同步绑定 `UserContext`。已在 CFD 仓单独 PR #5（分支 `fix/ci-tenant-tests`，基于 `main`，commit `0db14280`/`f6838e42`/`cd59cc61`，29 文件）修复：`ci.yml` 改 `test-compile` 生命周期 + SpotBugs 前置 `test-compile` + `setup-node cache-dependency-path`；8 个服务模块新增 `LegacyTenantContextExtension` 绑定旧默认上下文；`CacheGuardAspect` 匿名上下文用占位租户 `none`；`LogicDeleteTest` 注册 `CfdMetaObjectHandler`；`MybatisPlusAutoConfiguration` 补 `OptimisticLockerInnerInterceptor`。本地模拟 fresh maven repo 全量测试 38 模块全绿；远端 CI run `52867075124` **success**（build-and-test + frontend-check 全过）；**PR #5 待合并**，PR #2 同步前其 CI 仍为存量失败。
 4. **GitLab CI 模板**仅本地 YAML 解析/模板测试验证，未跑真实 GitLab runner。
