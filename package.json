@@ -1,19 +1,46 @@
 {
-  "name": "patchgate",
-  "version": "0.2.26",
+  "name": "@kusajin/patchgate",
+  "version": "0.1.0",
   "description": "PatchGate — model-independent AI patch verification gate; don't trust AI edits, trust verification results",
-  "private": true,
   "license": "MIT",
+  "author": "kusajin",
   "repository": {
     "type": "git",
     "url": "https://github.com/kusajin/PatchGate.git"
   },
   "homepage": "https://github.com/kusajin/PatchGate#readme",
+  "bugs": {
+    "url": "https://github.com/kusajin/PatchGate/issues"
+  },
+  "keywords": [
+    "ai-code-review",
+    "patch-verification",
+    "ci-gate",
+    "sast",
+    "sarif",
+    "mcp"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "rules/",
+    "schema/",
+    "packs/",
+    "ci/",
+    "scripts/",
+    "docs/",
+    "examples/",
+    "agents/",
+    "LICENSE",
+    "README.md"
+  ],
   "engines": {
     "node": ">=18"
   },
   "bin": {
-    "galamoth": "bin/galamoth",
     "patchgate": "bin/patchgate"
   },
   "main": "src/patchgate/gate.js",

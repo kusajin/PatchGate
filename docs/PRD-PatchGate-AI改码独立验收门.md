@@ -468,14 +468,14 @@ patchgate ledger list --target "sqli-concat@UserDao.java"
 
 ## 16. 开放问题（待评审决策）
 
-1. 许可证与开源策略：**已决策（2026-12-31，ADR-018）——MIT**（`LICENSE`；`package.json` `private: true` 仅防误发 npm 包）；剩余待定是否发布 npm 包与 open-core 企业功能边界。
-2. MVP 是否内置 galamoth scan，还是纯适配器（建议：保留内置作为默认，SARIF 适配为 P0）。
-3. 红→绿回放验证的实现方式（隔离环境跑旧代码+新测试 vs 要求提交 RED 证据）。
-4. 测试命令安全边界：是否允许任意 shell / 是否需要容器沙箱。
-5. 与 galamoth 的品牌/仓库关系：**已决策（2026-12-31，ADR-017）——PatchGate 独立新仓库，不合并进 CFD**；新仓库为 `https://github.com/kusajin/PatchGate.git`；剩余待定来源署名与双向同步策略。
-6. Windows 支持优先级（CFD 当前在 Windows + PowerShell）。
-7. 合规报告模板优先级（等保 vs SOX vs PCI-DSS）。
-8. 定价与包装（按仓库/按开发者/按扫描次数）。
+1. 许可证与开源策略：**已决策（ADR-018 + ADR-020）——MIT + npm 主分发（`@kusajin/patchgate`，`npx -y @kusajin/patchgate`）**；暂不拆 open-core 企业版，付费边界预留给托管证据历史、SSO、组织策略、合规报告与审计日志。
+2. 是否内置 galamoth scan：**已决策（ADR-020）**——长期纯适配器，内置 `scan` 仅作零配置 bootstrap，生产判定走外部 SARIF（ADR-019）。
+3. 红→绿回放验证的实现方式：**已决策（ADR-020）**——由门禁在隔离 worktree 上复算 fail-to-pass / pass-to-pass，不依赖 AI 自报 RED 证据；待补 `bench` 双向门禁自检。
+4. 测试命令安全边界：**已决策（ADR-020）**——policy 白名单/禁改测试 → 独立 CI job 且无长期 secret → Linux 可选 `bwrap`/gVisor；Windows/macOS 为降级模式，不宣称容器级隔离。
+5. 与 galamoth 的品牌/仓库关系：**已决策（ADR-017 + ADR-020）——PatchGate 独立新仓库 `https://github.com/kusajin/PatchGate.git`，不合并进 CFD**；保留来源署名，单向同步（PatchGate 为主、galamoth 按需 cherry-pick）。
+6. Windows 支持优先级（CFD 当前在 Windows + PowerShell）：**延迟决策**，待真实 MR 台账后决定 matrix 优先级；坚持 composite action 以兼容 Windows self-hosted。
+7. 合规报告模板优先级（等保 vs SOX vs PCI-DSS）：**延迟决策**，标准方向参照 SOC 2 / ISO 27001:2022 / SLSA v1.2 + in-toto attestation（ADR-020）。
+8. 定价与包装（按仓库/按开发者/按扫描次数）：**延迟决策**，参照 Free(约 10 人) → Team 约 $25–30/席位/月 → Enterprise custom；不对扫描次数计费（ADR-020）。
 
 ---
 

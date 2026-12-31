@@ -151,3 +151,23 @@
 - 决策：新增 `src/patchgate/findings.js` 与 `patchgate findings check|to-manifest`；自动识别 `sarif|semgrep|gitleaks|trivy|osv|manifest`，只提取 ruleId/file/line/severity/blocking 并产出规范 targets manifest（`--min-severity` 可选）。坏 JSON、缺文件、未知格式、空发现、绝对路径/`..` 越界路径一律 fail-closed（exit 3）；过滤后无目标时显式警告，不静默放行。
 - 理由：与既有 `policy.scanners[]` fail-closed 语义一致；复用 `scanner-presets.normalizeOutput` 避免重复解析器；让「外部权威扫描 → 归一化 → 门禁验收」可审计且无明文泄漏。
 - 影响：`--findings` 除了 SARIF/manifest 外，实际生产链路推荐先经 `findings to-manifest` 固化来源哈希；`targets.js:dedupe` 统一省略空 `line` 字段，保证 SARIF 与 manifest 往返目标完全一致。
+
+### ADR-020 采纳业界成熟参照，执行最小决策包（版本 0.1.0 / npm 分发 / 分层沙箱 / 关闭 CFD 验证 PR）
+- 日期：2026-12-31 / 状态：Accepted（用户确认「可以」）
+- 背景：ROADMAP §6 与发布后遗留多项待决问题（正式版本号、npm 与 open-core、权威扫描器、红→绿回放方式、测试命令安全边界、Windows 优先级、CFD 历史 PR 处置、台账/交叉验证口径、合规模板与定价）。逐项核对公开标准与同类产品后，发现绝大多数已有成熟默认答案，无需自创。
+- 参照来源（2026-12-31 检索核对）：
+  - 版本：**SemVer 2.0.0** 规则 4/5（0.y.z 为 API 未冻结，1.0.0 界定公共 API；CLI 的公共 API = 子命令、flag、退出码、机器可读输出 schema）。
+  - 分发与商业化：npm `bin` + `npx -y`；**Prowler**（Apache-2.0 CLI + 托管 Cloud）、**Semgrep**（Free 10 人/10 仓 → Teams 按席位）、**Gitleaks**（MIT）、**TruffleHog**（AGPL-3.0 反 SaaS）；Open Core Ventures 的「不对 30 分钟可自建的能力收费」原则。
+  - findings：**OASIS SARIF 2.1.0** + GitHub code scanning 支持子集（10 MB gzip、`partialFingerprints` 去重）与 SonarQube SARIF 导入字段契约。
+  - 验证基准：**SWE-bench** fail-to-pass / pass-to-pass、**SWE-bench Pro V2** 双向门禁（参考补丁必过、空补丁必败）+ 纯净镜像重判 + 反污染；NIST 关于「可信测试须跑在编码代理无写权限的独立 CI job」的建议。
+  - 沙箱隔离强度：microVM（Firecracker/Kata）> gVisor > bubblewrap > 普通容器（共享内核，**不是安全边界**）；GitHub Actions ephemeral runner + OIDC 短时凭证 + 最小 `permissions` + `persist-credentials: false`。
+  - Windows：GitHub `windows-2025`/`windows-2022` matrix、`fail-fast: false`、显式 `shell: bash`、`core.autocrlf false`；Docker action 在 self-hosted 上要求 Linux（故坚持 composite action）。
+  - 度量与合规：**DORA 四项**（中位数 + P90，不排名团队）、**SOC 2**（AICPA TSC，Type I → Type II，CPA 出具，无「证书」）、**ISO 27001:2022** Annex A、**SLSA provenance / in-toto attestation**（SLSA v1.2）。
+- 决策（最小决策包，立即执行）：
+  1. **正式版本号 `0.1.0`**，脱离种子工程 `galamoth v0.2.26`；命令/flag/退出码/报告 schema 冻结后发 `1.0.0-rc.1` → `1.0.0`。
+  2. **以 npm 作为主分发通道**（MIT、`files` 白名单、`npx -y patchgate`），保留 GitHub composite action 与 MCP stdio；**暂不拆 open-core 企业版**，付费边界预留给托管证据历史、SSO、组织策略、合规报告与审计日志。
+  3. **测试命令安全边界分三层**：policy 命令白名单/禁改测试（已实现）→ 生产接入强制独立 CI job、无长期 secret → Linux 可选 `bwrap`/gVisor 沙箱；文档明确 Windows/macOS 为降级模式，不宣称容器级隔离。
+  4. **CFD 历史验证 PR #1/#2 关闭但不合并**，保留可审计历史与临时分支自然淘汰；按 ADR-017 不 vendoring；PR #5 属 CFD 自身 CI 修复，独立处理。
+- 理由：与主流标准/工具对齐，降低企业采用时的认知与合规成本；把不确定事项（open-core 拆分、Windows matrix、SLSA/in-toto 报告、定价）推迟到真实 MR 台账数据出现之后，避免过早锁定。
+- 影响：npm 发布需要维护者本地 `npm login` 或 CI `NPM_TOKEN`；本次先完成包结构、版本号、`npm pack` 安装冒烟与 `.github/workflows/publish.yml`（tag `v*` 触发、`--provenance`），实际 publish 待凭据就绪后执行。`bin` 仅暴露 `patchgate`，不再暴露种子名 `galamoth`。
+- 补充（发布前实测发现）：npm 上无作用域包名 `patchgate` 已被无关项目占用（`patchgate@0.3.3`，"Policy enforcement and rollback for AI agent code edits"，`shivae372-hub/patchgate`），故定名为 **`@kusajin/patchgate`**（`publishConfig.access: public`，registry 404 确认可用），命令名仍为 `patchgate`。安装方式：`npm i -g @kusajin/patchgate` 或 `npx -y @kusajin/patchgate`。

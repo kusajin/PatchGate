@@ -1,11 +1,18 @@
 # PatchGate 变更日志（CHANGELOG）
 
 - 格式：按日期倒序，每条写「做了什么 / 为什么 / 验证」。
-- 版本号：`package.json` 暂沿用 `0.2.26`（种子工程来源版本），未正式发版；本文档按日期记录变更，待正式发版时再对齐语义化版本。
+- 版本号：`0.1.0`（ADR-020，脱离种子工程 `galamoth v0.2.26` 的继承版本号）；未发布正式稳定版，命令/flag/退出码/报告 schema 冻结后再发 `1.0.0`。
 
 ---
 
 ## 2026-12-31
+
+### 业界成熟方案对照与最小决策包（ADR-020）
+- 逐项对照 SemVer 2.0.0、npm `bin`/npx、Prowler/Semgrep/Gitleaks/TruffleHog、OASIS SARIF 2.1.0、SWE-bench Pro V2 双向门禁、NIST 独立可信测试建议、bubblewrap/gVisor/microVM 隔离分层、GitHub Windows matrix、DORA、SOC 2 / ISO 27001 / SLSA+in-toto，形成可执行的最小决策包。
+- `package.json` 版本改为 **`0.1.0`**，移除 `private: true` 与 `galamoth` bin 别名，增加 `files` 白名单与 `publishConfig.access: public`，归一化 11 个 CRLF 工作树文件为 LF（避免 POSIX 下 shebang 带 `\r` 导致 bin 失效）；`npm pack` + 临时目录安装冒烟通过（107 文件、298.3 kB）。
+- npm 无作用域名 `patchgate` 已被无关项目占用（`patchgate@0.3.3`，`shivae372-hub/patchgate`），故定名 **`@kusajin/patchgate`**（registry 404 确认可用），命令名仍为 `patchgate`；新增 `.github/workflows/publish.yml`（tag `v*` 触发，版本一致性校验 + `npm test` + `npm publish --provenance`）。实际首次 publish 待 `npm login` 或 CI `NPM_TOKEN`。
+- 测试命令安全边界按三层落地规划：policy 白名单与禁改测试（已实现）→ 生产接入独立 CI job 且无长期 secret → Linux 可选 `bwrap`/gVisor；文档声明 Windows/macOS 为降级模式。
+- CFD 历史验证 PR #1/#2 按 ADR-017/ADR-020 关闭不合并，PR #5 独立处置；文档同步 `DECISIONS.md`、`ROADMAP.md`、`PROGRESS.md`、`README.md`、PRD §16。
 
 ### findings 来源契约（ROADMAP 近期项 3，ADR-019）
 - 新增 `src/patchgate/findings.js` 与 CLI `patchgate findings check|to-manifest <file>`：自动识别 SARIF 2.1.0、Semgrep / Gitleaks / Trivy / OSV 原生 JSON 与 PatchGate manifest，输出目标数/阻断数/规则清单/严重度分布；支持 `--format`、`--min-severity`、`--json`、`--out`。

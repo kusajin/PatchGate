@@ -75,7 +75,8 @@ fs.rmSync(sp, { force: true });
 
 // --- v0.2.5 修复回归：T-FIX-1 package.json 存在且 version 不崩 / T-FIX-2 npm test 可跑 / T-FIX-3 fix→exit3 / T-FIX-4 空目录占位
 const run = (args) => { try { require('child_process').execSync('node bin/galamoth ' + args, { stdio: 'pipe', env: { ...process.env, GALAMOTH_RULES_DIR: 'rules' } }); return 0; } catch (e) { return e.status; } };
-ok('T-FIX-1 package.json 存在且 version 可解析', (() => { const p = require('../package.json'); return !!(p && p.version && p.bin && p.bin.galamoth); })());
+// ADR-020：PatchGate 独立仓库后 bin 仅暴露 patchgate（不再暴露种子名 galamoth）
+ok('T-FIX-1 package.json 存在且 version 可解析', (() => { const p = require('../package.json'); return !!(p && p.version && p.bin && p.bin.patchgate); })());
 ok('T-FIX-1b galamoth version → exit 0', run('version') === 0, 'exit=' + run('version'));
 ok('T-FIX-1c version 输出含语义化版本号', /galamoth \d+\.\d+\.\d+ \(terms v/.test(require('child_process').execSync('node bin/galamoth version', { stdio: 'pipe', env: { ...process.env, GALAMOTH_RULES_DIR: 'rules' } }).toString()), '输出不匹配');
 ok('T-FIX-2 npm test 脚本已注册', !!require('../package.json').scripts.test);

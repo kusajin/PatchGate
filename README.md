@@ -168,7 +168,7 @@ PatchGate/
   ROADMAP.md                             后续计划与长期发展规划
   DECISIONS.md                           决策记录（ADR）
   CHANGELOG.md                           变更日志
-  package.json                           测试脚本与包信息（暂沿用 galamoth 版本号 0.2.26）
+  package.json                           测试脚本与包信息（版本 0.1.0，MIT，npm 分发就绪）
   docs/
     PRD-PatchGate-AI改码独立验收门.md       产品 PRD（含 §27 短期计划、§28 代码复用评估、§29 提准闭环、§30 A/B 基准、§31 误报治理与真实 CI 试运行/远端 PR 门禁）
     QUICKSTART.md                          接入新项目 Quickstart（5 步）
@@ -256,7 +256,8 @@ node test/run.js
 2. **防假绿语义与旧 `verify` 不同**：目标 finding 在补丁前必须真实存在且处于阻断状态，否则 `INVALID_TARGET(5)`；不提供 `--no-test` 绕过；检测 `@Disabled`/断言弱化/测试删改；失败后隔离 worktree 必须清理干净。
 3. **fail-closed**：外部扫描器失败/超时、测试命令不可用、未覆盖的动态选测文件、verify 缺签名材料（启用 `--require-signatures` 时）都按失败处理，绝不视为"无发现/通过"。
 4. **扫描层边界**：内置 `scan`/`classify`/`enhance` 作为默认 adapter；`fixer`/`sqlrewrite` 仅冻结保留参考，PatchGate 本身不负责修代码；主力检测可接 Semgrep/Gitleaks/Trivy/OSV。
-5. **许可证**：MIT（见 [`LICENSE`](LICENSE)，ADR-018）；`package.json` 的 `private: true` 仅用于避免误发 npm 包，不影响按 MIT 使用/分发源码。
+5. **许可证与分发**：MIT（见 [`LICENSE`](LICENSE)，ADR-018）；版本 `0.1.0`（ADR-020，SemVer 2.0.0，命令/退出码/报告 schema 冻结后发 `1.0.0`）。npm 包名为 **`@kusajin/patchgate`**（无作用域名 `patchgate` 已被无关项目占用，见 ADR-020），`npm i -g @kusajin/patchgate` 或 `npx -y @kusajin/patchgate`；`bin` 暴露命令 `patchgate`。首次 publish 待维护者 `npm login` 或在仓库配置 `NPM_TOKEN` 后打 `v0.1.0` tag 触发 `.github/workflows/publish.yml`。
+6. **测试命令安全边界**：policy 白名单与禁改测试 → 生产接入强制独立 CI job、无长期 secret → Linux 可选 `bwrap`/gVisor 沙箱；容器共享内核不是安全边界，Windows/macOS 为降级模式（ADR-020）。
 
 ---
 
@@ -264,6 +265,6 @@ node test/run.js
 
 **当前进度与已知边界见 [`PROGRESS.md`](PROGRESS.md)，后续计划与长期规划统一维护在 [`ROADMAP.md`](ROADMAP.md)。**
 
-- 近期（推广到生产 PR 前）：确定正式版本号；采集多日真实 MR 台账；确定生产 PR 的 findings 来源；用真实模型 runner 采集多模型交叉验证数据。
+- 近期（推广到生产 PR 前）：完成 npm 首次发布；在真实生产 PR 选定权威扫描器并采集多日 MR 台账；用真实模型 runner 采集多模型交叉验证数据；补 `bench` 双向门禁自检。
 - 中期：20–30 缺陷基准、变更影响分析、可执行业务不变量、GitLab runner 验证。
 - 长期：证据链/合规报告、闭环学习数据飞轮、GUI/IDE、内置扫描器打包、企业版、TS 迁移。

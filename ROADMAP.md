@@ -26,7 +26,7 @@ MVP 与真实 CI 链路已经跑通；**当前处在「从 MVP 走向可推广�
 
 ### 2.1 近期（0–4 周）— 推广到生产 PR 前必须做
 
-1. **PatchGate 独立仓库落地（ADR-017 已定，不合并进 CFD）**：① ✅ 已创建并推送 `kusajin/PatchGate`、MIT 许可（ADR-018）、独立 CI 全绿；版本号暂沿用 `0.2.26` 待定；② 处置 CFD 历史验证 PR #1/#2（关闭或保留）、PR #5（CFD 自身 CI 修复，与门禁无关）；③ 未来 CFD 若需接入门禁，改为引用独立仓库发布物，不再 vendoring。
+1. **PatchGate 独立仓库落地（ADR-017 / ADR-018 / ADR-020 已定，不合并进 CFD）**：① ✅ 已创建并推送 `kusajin/PatchGate`、MIT 许可、独立 CI 全绿、版本 `0.1.0`、npm 包结构就绪（publish 待凭据）；② ✅ CFD 历史验证 PR #1/#2 关闭不合并（ADR-020），PR #5 属 CFD 自身 CI 修复、独立处置；③ 未来 CFD 若需接入门禁，改为引用独立仓库发布物（npm / composite action），不再 vendoring。
 2. **补全 scoped 测试覆盖**：`tests.selection` 已落地 `mapping`（路径→命令映射）与 `auto`（模块标记+测试类推断）两种动态选测，未覆盖文件 fail-closed；见 `examples/policy.dynamic-selection.yml` 与 `examples/policy.auto-selection.yml`。**进展（已完成）**：CFD 配置（`auto` 选测 + workflow `repo: backend` + 同步后的 vendored `tools/patchgate/`）已推送 `kusajin/CFD` 分支 `patchgate-pr-gate`（commit `63351d35` + `9a258ce2`）——PR #2 run `52742020657` PASS exit 0（`fallback` 路径，真实 Maven 23 用例）；探针 PR #4（改 `cfd-common-core` + `payment-service` 两个业务模块，验证后已关闭未合并、分支已删）run `52741443866` PASS exit 0：远端 auto 选出 3 条命令（`fallback` 23 + `MqNamingTest` 7 + `PaymentRouteScorerTest` 8 = 38 用例、skipped 0，`PatchGate/verify=success`，台账 `mr_id=4`）。首次远端 run `52740530805` 暴露 fresh runner 缺同仓 SNAPSHOT 依赖，已在 `cmd_template` 补 `-am` + `-Dsurefire.failIfNoSpecifiedTests=false` 并从 `forbidden_test_cmd_flags` 移除 `-am`。本地另验证无匹配 `*Test` → `-Dtest=*` 23 用例 PASS、根模块 `fallback_cmd` PASS、`checkstyle.xml` → `FORBIDDEN_PATH` exit 7。**待办**：无（后续真实业务 PR 走门禁时可再复核）。
 3. **确定 findings 来源**：✅ 已完成（2026-12-31，ADR-019）——`patchgate findings check|to-manifest` 统一校验并归一化 SARIF 2.1.0 / Semgrep / Gitleaks / Trivy / OSV 原生输出与 PatchGate manifest，产出可直接作为 `--findings` 的规范清单；空发现/坏 JSON/越界路径 fail-closed，Gitleaks 明文密钥在入口即丢弃；配合 `policy.scanners[]` 预设形成完整来源链路。**待办**：在真实生产 PR 选定具体权威扫描器并采集首批评分数据。
 4. **多日真实 MR 数据观测**：观测工具链已落地（`--mr` 注入、按日趋势、拦截率/抑制率/人工误报率、`ledger label`、`ledger observe`）；流程见 `docs/MR-台账观测流程.md`。**待在真实目标仓接入共享台账并连续采集 ≥20 MR / ≥7 天**（当前工作区无真实多日 MR 台账）。
@@ -87,14 +87,18 @@ PRD 给出的「最硬的技术差异」三件事，仍适用：
 
 ---
 
-## 6. 开放问题（PRD §16，待决策）
+## 6. 开放问题（PRD §16）
 
-1. 是否发布 npm 包 / 是否引入 open-core 企业版边界（许可证已定 MIT，见 ADR-018；`private: true` 仅防误发）。
-2. 是否内置 galamoth scan，还是纯适配器（建议：保留内置默认 + SARIF 适配 P0）。
-3. 红→绿回放的实现方式（隔离跑旧代码+新测试 vs 要求提交 RED 证据）。
-4. 测试命令安全边界：是否允许任意 shell / 是否需要容器沙箱。
-5. 与 galamoth 的品牌/仓库关系：**已决定 PatchGate 独立新仓库（ADR-017）**；剩余待定为新仓库命名、是否保留 galamoth 来源署名与根仓库索引、后续双向同步策略。
-6. Windows 支持优先级（CFD 当前 Windows + PowerShell）。
+**已决策（ADR-020，2026-12-31；参照来源见 `DECISIONS.md` ADR-020）**：
+
+1. ✅ 分发与商业化：**MIT + npm 主分发 `@kusajin/patchgate` + `npx -y @kusajin/patchgate`**；暂不拆 open-core 企业版，付费边界预留给托管证据历史、SSO、组织策略、合规报告与审计日志（参照 Prowler / Semgrep / Gitleaks / Open Core Ventures）。
+2. ✅ 内置 scan 边界：长期纯适配器，内置 `scan` 仅作零配置 bootstrap，生产判定走外部 SARIF（ADR-019）。
+3. ✅ 红→绿回放：由门禁在隔离 worktree 上复算（SWE-bench fail-to-pass / pass-to-pass 模式），不依赖 AI 自报 RED 证据；待补 `bench` 双向门禁自检（参考补丁必过、空补丁必败）。
+4. ✅ 测试命令安全边界：policy 白名单/禁改测试 → 生产独立 CI job 且无长期 secret → Linux 可选 `bwrap`/gVisor；Windows/macOS 明确为降级模式，不宣称容器级隔离（容器共享内核不是安全边界）。
+5. ✅ 品牌/仓库关系：独立仓库 `kusajin/PatchGate`（ADR-017），保留 galamoth 来源署名，单向同步（PatchGate 为主、galamoth 按需 cherry-pick）。
+6. ✅ 版本号：`0.1.0`（SemVer 2.0.0，命令/flag/退出码/报告 schema 冻结后发 `1.0.0`）；CFD 历史 PR #1/#2 关闭不合并，PR #5 独立处置。
+
+**延迟决策（等真实 MR 台账数据后再定，避免过早锁定）**：是否发布 npm 后的 open-core 企业版拆分、Windows runner matrix 优先级、SLSA/in-toto 证据格式与正式定价。
 
 ---
 
