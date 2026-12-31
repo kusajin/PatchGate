@@ -25,6 +25,7 @@ const { parseSarifFindings } = require('../src/patchgate/adapters');
 const { PRESETS, normalizeOutput, buildScannerCommand, resolveScanners } = require('../src/patchgate/scanner-presets');
 const { TOOLS: MCP_TOOLS, PROTOCOL_VERSION: MCP_PROTOCOL, handleMessage: mcpHandle } = require('../src/patchgate/mcp');
 const { generateMutants, mutateLine, parseAddedLines, runMutationTesting } = require('../src/patchgate/mutation');
+const { detectFormat, inspectFindings, toManifest } = require('../src/patchgate/findings');
 
 const B = path.join(__dirname, '..');
 const TMP = path.join(os.tmpdir(), 'patchgate-tests');
@@ -1576,6 +1577,54 @@ ok('策略严格校验：tests.mutation 合法字段通过、未知字段/越界
   validatePolicy({ version: 1, tests: { cmd: 'x', mutation: { min_score: 120 } } }).length > 0 &&
   validatePolicy({ version: 1, tests: { cmd: 'x', mutation: { unknown: 1 } } }).length > 0,
   'mutation policy validation failed');
+
+// 17) findings 输入契约：外部扫描器输出归一化 + fail-closed 校验 + manifest 往返
+const fSarif = path.join(B, 'examples', 'findings.sarif.json');
+const fManifest = path.join(B, 'examples', 'findings.manifest.json');
+const fGitleaks = path.join(TMP, 'gitleaks.json');
+const fBadJson = path.join(TMP, 'bad-findings.json');
+const fEmpty = path.join(TMP, 'empty-findings.json');
+const fUnsafe = path.join(TMP, 'unsafe-findings.json');
+fs.writeFileSync(fGitleaks, JSON.stringify([
+  { RuleID: 'generic-api-key', File: 'src/Config.java', StartLine: 12, Secret: 'SUPER_SECRET_VALUE', Match: 'key=SUPER_SECRET_VALUE' },
+]));
+fs.writeFileSync(fBadJson, '{not-json');
+fs.writeFileSync(fEmpty, JSON.stringify({ results: [] }));
+fs.writeFileSync(fUnsafe, JSON.stringify({ targets: [{ ruleId: 'x', file: '../../etc/passwd' }] }));
+const glCheck = inspectFindings(fGitleaks);
+ok('findings 自动识别 sarif/manifest/gitleaks/trivy/osv/semgrep 格式',
+  detectFormat(JSON.parse(fs.readFileSync(fSarif, 'utf8'))) === 'sarif' &&
+  detectFormat(JSON.parse(fs.readFileSync(fManifest, 'utf8'))) === 'manifest' &&
+  detectFormat(JSON.parse(fs.readFileSync(fGitleaks, 'utf8'))) === 'gitleaks' &&
+  detectFormat({ Results: [] }) === 'trivy' &&
+  detectFormat({ results: [{ packages: [] }] }) === 'osv' &&
+  detectFormat({ results: [{ check_id: 'x' }] }) === 'semgrep',
+  'format detection failed');
+ok('findings check：SARIF 归一化为规范目标且 blocking 统计正确',
+  inspectFindings(fSarif).ok && inspectFindings(fSarif).summary.targetCount === 1 &&
+  inspectFindings(fSarif).targets[0].id === 'sqli-concat@src/main/java/demo/UserDao.java');
+ok('findings check：gitleaks 原生输出只取元数据，绝不携带 Secret/Match 明文',
+  glCheck.ok && glCheck.summary.blocking === 1 &&
+  !JSON.stringify(glCheck).includes('SUPER_SECRET_VALUE'));
+ok('findings check：坏 JSON / 缺文件 / 空发现 / 越界路径 / 未知格式均 fail-closed',
+  !inspectFindings(fBadJson).ok && !inspectFindings(path.join(TMP, 'no-such.json')).ok &&
+  !inspectFindings(fEmpty).ok && !inspectFindings(fUnsafe).ok &&
+  !inspectFindings(fSarif, { format: 'bogus' }).ok);
+const fManifestOut = path.join(TMP, 'converted.manifest.json');
+const conv = toManifest(fSarif, { out: fManifestOut });
+ok('findings to-manifest：转换结果可被 --findings 消费且 targets 一致',
+  conv.ok && conv.manifest.version === 1 &&
+  JSON.stringify(loadTargetsFromFile(fManifestOut)) === JSON.stringify(loadTargetsFromFile(fSarif)));
+const minSev = inspectFindings(fGitleaks, { minSeverity: 'CRITICAL' });
+ok('findings minSeverity：过滤后无目标时给出警告而非假绿通过',
+  minSev.ok && minSev.targets.length === 0 && minSev.warnings.length === 1);
+const cliFindingsOk = spawnSync(process.execPath, [path.join(B, 'bin', 'patchgate'), 'findings', 'check', fSarif, '--json'], { encoding: 'utf8' });
+const cliFindingsBad = spawnSync(process.execPath, [path.join(B, 'bin', 'patchgate'), 'findings', 'check', fBadJson], { encoding: 'utf8' });
+const cliFindingsConv = spawnSync(process.execPath, [path.join(B, 'bin', 'patchgate'), 'findings', 'to-manifest', fManifest, '--json'], { encoding: 'utf8' });
+ok('CLI findings check/to-manifest：合法 exit 0、非法 exit 3、输出规范 JSON',
+  cliFindingsOk.status === 0 && JSON.parse(cliFindingsOk.stdout).summary.total === 1 &&
+  cliFindingsBad.status === 3 &&
+  cliFindingsConv.status === 0 && JSON.parse(cliFindingsConv.stdout).targets.length === 2);
 
 console.log('\n=== patchgate ' + pass + ' passed, ' + fail + ' failed ===');
 process.exit(fail ? 1 : 0);

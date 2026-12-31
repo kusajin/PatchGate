@@ -53,7 +53,8 @@
 - **FR-09 多模型交叉验证（`patchgate cross`，policy.models）**：多个 fixer 模型在各自隔离 worktree 生成候选补丁 → 同一确定性门禁验收（同一补丁不因来源改变结论）→ 可选独立 verifier 模型复核（只可追加否决，不可翻绿，缺失/超时 fail-closed）；输出模型 × 用例矩阵、补丁归一化共识指纹与置信度。策略 `models` 支持 `fixer_allowlist`/`verifier_allowlist`/`require_cross_model`/`require_strong_verifier`，基础 `run` 不因缺模型阻断；示例见 `examples/cross-spec.yml`，口径见 `docs/多模型交叉验证.md`。
 - **变异测试反假测试（PRD §26.1，FR 扩展）**：`tests.mutation` 可选开启；仅对补丁新增的非测试代码行做轻量语义变异（逻辑/比较/布尔/算术/数值常量，跳过字符串与注释），在隔离 worktree 内逐个运行已选测试命令，要求测试杀死变异体并输出 `test effectiveness score`；支持 `enforce`（`MUTATION_SCORE_LOW` exit 7）与 `advisory`。示例 `examples/policy.mutation.yml`，说明 `docs/变异测试.md`。
 - **FR-18 MCP / agent-native 分发入口（PRD §26.1）**：零依赖 MCP stdio 服务端（`src/patchgate/mcp.js`、`scripts/patchgate-mcp.js`、`npm run mcp`），JSON-RPC 2.0，暴露 `patchgate_policy_check` / `patchgate_brief` / `patchgate_run` / `patchgate_diagnose` / `patchgate_ledger_stats` / `patchgate_version` 6 个工具；不含任意 `--fix-cmd` 执行入口；配置示例 `examples/mcp-config.json`，接入说明 `docs/MCP-接入.md`。
-- **CLI**：`patchgate run / policy check / pack validate / ledger list / ledger stats / ledger label / ledger observe / ledger verify / brief / diagnose / loop / bench / cross / version / help`；`--json`、`--events`(NDJSON)、`--report`、`--ledger`、`--mr`。
+- **findings 来源契约（ROADMAP 近期项 3）**：`patchgate findings check|to-manifest <file>` 自动识别 SARIF 2.1.0、Semgrep/Gitleaks/Trivy/OSV 原生 JSON 与 PatchGate manifest，校验路径越界/空发现/坏 JSON 并 fail-closed，支持 `--format`、`--min-severity`、`--json`、`--out`；归一化输出可直接作为 `--findings` 输入，gitleaks 的 `Secret`/`Match` 明文在进入清单前丢弃。配合 `policy.scanners[]` 预设即形成生产 PR 的完整 findings 来源链路。
+- **CLI**：`patchgate run / policy check / pack validate / findings check / findings to-manifest / ledger list / ledger stats / ledger label / ledger observe / ledger verify / brief / diagnose / loop / bench / cross / version / help`；`--json`、`--events`(NDJSON)、`--report`、`--ledger`、`--mr`。
 
 快速试用：
 

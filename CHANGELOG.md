@@ -7,6 +7,12 @@
 
 ## 2026-12-31
 
+### findings 来源契约（ROADMAP 近期项 3，ADR-019）
+- 新增 `src/patchgate/findings.js` 与 CLI `patchgate findings check|to-manifest <file>`：自动识别 SARIF 2.1.0、Semgrep / Gitleaks / Trivy / OSV 原生 JSON 与 PatchGate manifest，输出目标数/阻断数/规则清单/严重度分布；支持 `--format`、`--min-severity`、`--json`、`--out`。
+- fail-closed：坏 JSON、缺文件、未知格式、空发现、绝对路径或 `..` 越界路径均 exit 3；`minSeverity` 过滤后无目标给出显式警告；Gitleaks `Secret`/`Match` 明文在归一化入口即丢弃。
+- `to-manifest` 产出的规范清单可直接作为 `--findings` 输入；`src/patchgate/targets.js:dedupe` 省略空 `line` 字段，保证 SARIF ↔ manifest 往返目标一致。
+- 文档：`docs/QUICKSTART.md` 新增 findings 来源契约步骤，README、PROGRESS、ROADMAP 近期项 3、ADR-019 同步；`test/patchgate.test.js` 新增 7 条断言 → 181/0。
+
 ### 许可证确定：MIT（ADR-018）
 - 用户决策采用 MIT：新增 `LICENSE`（`Copyright (c) 2026 kusajin`），`package.json` 设 `"license": "MIT"`；`private: true` 保留以防误发 npm 包。
 - 文档同步：README 使用约定、PROGRESS 已知边界、ROADMAP 近期项 1 与开放问题 1、DECISIONS ADR-018。

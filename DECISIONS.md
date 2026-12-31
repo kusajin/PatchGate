@@ -144,3 +144,10 @@
 - 决策：采用 **MIT License**，新增根目录 `LICENSE`（`Copyright (c) 2026 kusajin`），`package.json` 设 `"license": "MIT"`；`private: true` 保留，仅防止误执行 `npm publish`。
 - 理由：permissive 授权最利于 CLI / CI Action / MCP 在各语言仓库中被集成与二次分发；与种子工程 galamoth 同作者，不存在第三方版权冲突。
 - 影响：分发源码或实质部分时须保留版权与许可声明；软件按「原样」提供、不含担保；若后续引入第三方依赖或闭源企业功能，需单独评估 open-core 边界（不影响已按 MIT 发布的代码）。
+
+### ADR-019 findings 来源契约：统一归一化 + fail-closed，拒绝空发现放行
+- 日期：2026-12-31 / 状态：Accepted
+- 背景：生产 PR 接入 resolve 模式时，findings 可能来自 SARIF 2.1.0（Semgrep 等）或 Gitleaks/Trivy/OSV 原生 JSON；格式不统一、空发现易被误读为「无风险通过」，原生密钥输出还可能携带明文。
+- 决策：新增 `src/patchgate/findings.js` 与 `patchgate findings check|to-manifest`；自动识别 `sarif|semgrep|gitleaks|trivy|osv|manifest`，只提取 ruleId/file/line/severity/blocking 并产出规范 targets manifest（`--min-severity` 可选）。坏 JSON、缺文件、未知格式、空发现、绝对路径/`..` 越界路径一律 fail-closed（exit 3）；过滤后无目标时显式警告，不静默放行。
+- 理由：与既有 `policy.scanners[]` fail-closed 语义一致；复用 `scanner-presets.normalizeOutput` 避免重复解析器；让「外部权威扫描 → 归一化 → 门禁验收」可审计且无明文泄漏。
+- 影响：`--findings` 除了 SARIF/manifest 外，实际生产链路推荐先经 `findings to-manifest` 固化来源哈希；`targets.js:dedupe` 统一省略空 `line` 字段，保证 SARIF 与 manifest 往返目标完全一致。

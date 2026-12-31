@@ -22,6 +22,7 @@ PatchGate 是模型无关的 **AI 改码独立验收门**：对任意 AI 补丁�
 | 报告（JSON/Markdown/脱敏）与 PR 摘要 | ✅ 完成 | 远端 PR 评论实测 |
 | JSONL 台账 + 哈希链 + HMAC / Ed25519 签名 + 查询/统计 | ✅ 完成 | `ledger verify --require-signatures` 通过；`ledger keygen` + Ed25519 公私钥验签、混合链迁移通过 |
 | 外部扫描器 SARIF 适配 + 官方预设（semgrep/gitleaks/trivy/osv） | ✅ 完成 | 单元 + 真实 SARIF 验证 |
+| findings 来源契约（`findings check` / `to-manifest`，ADR-019） | ✅ 完成 | 自动识别 SARIF/Semgrep/Gitleaks/Trivy/OSV/manifest；空发现/坏 JSON/越界路径 fail-closed；`Secret`/`Match` 明文丢弃；manifest 往返一致 |
 | 外部扫描器 fail-closed | ✅ 完成 | 失败/超时 → `ENV_UNAVAILABLE(2)` |
 | `payment-v0` 业务场景包（5 类缺陷 + 反模式） | ✅ 完成 | `pack validate` |
 | GitHub / GitLab CI 模板 + composite action | ✅ 完成 | 真实 GitHub Actions 跑通 |

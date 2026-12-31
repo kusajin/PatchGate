@@ -88,7 +88,9 @@ function dedupe(list) {
     const id = t.ruleId + '@' + t.file;
     if (seen.has(id)) continue;
     seen.add(id);
-    out.push({ id, ruleId: t.ruleId, file: normUri(t.file), line: t.line || null });
+    const item = { id, ruleId: t.ruleId, file: normUri(t.file) };
+    if (t.line) item.line = t.line;
+    out.push(item);
   }
   return out;
 }

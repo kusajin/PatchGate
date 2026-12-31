@@ -115,6 +115,19 @@ node bin/patchgate run \
   --json
 ```
 
+**findings 来源契约（resolve 模式推荐）**：生产 PR 的目标 finding 建议由权威扫描器产出，再统一归一化成 PatchGate 可消费的 targets manifest；空发现/坏 JSON/越界路径一律 fail-closed，不会当作「无问题放行」：
+
+```bash
+# 自动识别 SARIF 2.1.0（Semgrep）或 gitleaks / trivy / osv / semgrep 原生 JSON，也可直接校验 manifest
+node bin/patchgate findings check <scanner-output.json> [--format auto|sarif|semgrep|gitleaks|trivy|osv|manifest] [--min-severity HIGH] --json
+node bin/patchgate findings to-manifest <scanner-output.json> --min-severity HIGH --out out/findings.manifest.json
+
+# 把归一化清单作为 --findings 输入；gitleaks 的 Secret/Match 明文在归一化阶段即被丢弃
+node bin/patchgate run --repo <目标仓库> --patch fix.diff --findings out/findings.manifest.json --policy patchgate.yml
+```
+
+也可在 `patchgate.yml` 的 `scanners[]` 中配置 `semgrep/gitleaks/trivy/osv` 预设，让门禁在隔离 worktree 内补丁前/后各跑一次并直接生成发现（见 `examples/policy.multi-scanner.yml`）。
+
 看结果：
 - 退出码 0 = PASS；非 0 = 失败（见下方退出码表）。
 - `out/report.json` 与 `out/report.md`：目标前后、扫描 diff、测试/红绿、策略检查、回滚动作。

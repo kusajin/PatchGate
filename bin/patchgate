@@ -13,6 +13,7 @@ const { buildDiagnostics, renderDiagnosticsMarkdown } = require('../src/patchgat
 const { runLoop } = require('../src/patchgate/loop');
 const { runBenchmark } = require('../src/patchgate/bench');
 const { runCross } = require('../src/patchgate/cross');
+const { inspectFindings, toManifest } = require('../src/patchgate/findings');
 
 function usage() {
   return `patchgate ${pkg.version} —— AI 改码独立验收门
@@ -22,6 +23,8 @@ function usage() {
   patchgate policy check <patchgate.yml>
   patchgate policy schema
   patchgate pack validate <packs/<id>>
+  patchgate findings check <file> [--format auto|sarif|semgrep|gitleaks|trivy|osv|manifest] [--min-severity HIGH] [--json]
+  patchgate findings to-manifest <file> [--format ...] [--min-severity HIGH] [--out <manifest.json>]
   patchgate ledger list <ledger.jsonl> [--target <id>] [--verdict PASS|FAIL] [--since <ISO>] [--until <ISO>] [--model <name>] [--loop-id <id>] [--check <code>] [--json]
   patchgate ledger stats <ledger.jsonl> [--target <id>] [--since <ISO>] [--until <ISO>] [--model <name>] [--json]
   patchgate ledger verify <ledger.jsonl> [--key-env PATCHGATE_LEDGER_KEY] [--public-key <file|pem>]
@@ -125,6 +128,10 @@ function parseArgs(argv) {
     else if (x === '--strict') a.strict = true;
     else if (x === '--timeout-min') a.timeoutMin = argv[++i];
     else if (x.startsWith('--timeout-min=')) a.timeoutMin = x.slice(13);
+    else if (x === '--format') a.format = argv[++i];
+    else if (x.startsWith('--format=')) a.format = x.slice(9);
+    else if (x === '--min-severity') a.minSeverity = argv[++i];
+    else if (x.startsWith('--min-severity=')) a.minSeverity = x.slice(14);
     else if (x === '--run-id') a.runId = argv[++i];
     else if (x.startsWith('--run-id=')) a.runId = x.slice(9);
     else if (x === '--false-positive') a.falsePositive = true;
@@ -254,6 +261,28 @@ function main() {
     if (v.ok) { process.stdout.write('✅ pack OK  id=' + v.pack.id + ' version=' + v.pack.version + ' sha256=' + v.sha256 + '\n'); process.exit(0); }
     process.stderr.write('❌ pack 校验失败:\n' + v.errors.map(e => '  · ' + e).join('\n') + '\n');
     process.exit(3);
+  }
+  if (cmd === 'findings' && (a._[1] === 'check' || a._[1] === 'to-manifest')) {
+    const f = a._[2];
+    if (!f) { process.stderr.write('用法: patchgate findings ' + a._[1] + ' <file> [--format ...] [--min-severity ...]\n'); process.exit(3); }
+    const opts = { format: a.format, minSeverity: a.minSeverity, out: a.out };
+    const r = a._[1] === 'check' ? inspectFindings(path.resolve(f), opts) : toManifest(path.resolve(f), opts);
+    if (!r.ok) {
+      if (a.json) process.stdout.write(JSON.stringify(r, null, 2) + '\n');
+      else process.stderr.write('❌ findings 校验失败:\n' + r.issues.map(e => '  · ' + e).join('\n') + '\n');
+      process.exit(3);
+    }
+    if (a.json) process.stdout.write(JSON.stringify(a._[1] === 'check'
+      ? { file: r.file, format: r.format, summary: r.summary, warnings: r.warnings, issues: r.issues }
+      : r.manifest, null, 2) + '\n');
+    else {
+      process.stdout.write('✅ findings OK  format=' + r.format + ' total=' + r.summary.total +
+        ' blocking=' + r.summary.blocking + ' targets=' + r.summary.targetCount +
+        ' rules=' + r.summary.rules.length + '\n');
+      for (const w of r.warnings) process.stdout.write('⚠ ' + w + '\n');
+      if (a._[1] === 'to-manifest') process.stdout.write('manifest target=' + (a.out || 'stdout') + '\n');
+    }
+    process.exit(0);
   }
   if (cmd === 'ledger' && a._[1] === 'list') {
     const f = a._[2];
