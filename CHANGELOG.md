@@ -12,7 +12,8 @@
 - `package.json` 版本改为 **`0.1.0`**，移除 `private: true` 与 `galamoth` bin 别名，增加 `files` 白名单与 `publishConfig.access: public`，归一化 11 个 CRLF 工作树文件为 LF（避免 POSIX 下 shebang 带 `\r` 导致 bin 失效）；`npm pack` + 临时目录安装冒烟通过（107 文件、298.3 kB）。
 - npm 无作用域名 `patchgate` 已被无关项目占用（`patchgate@0.3.3`，`shivae372-hub/patchgate`），故定名 **`@kusajin/patchgate`**（registry 404 确认可用），命令名仍为 `patchgate`；新增 `.github/workflows/publish.yml`（tag `v*` 触发，版本一致性校验 + `npm test` + `npm publish --provenance`）。实际首次 publish 待 `npm login` 或 CI `NPM_TOKEN`。
 - 测试命令安全边界按三层落地规划：policy 白名单与禁改测试（已实现）→ 生产接入独立 CI job 且无长期 secret → Linux 可选 `bwrap`/gVisor；文档声明 Windows/macOS 为降级模式。
-- CFD 历史验证 PR #1/#2 按 ADR-017/ADR-020 关闭不合并，PR #5 独立处置；文档同步 `DECISIONS.md`、`ROADMAP.md`、`PROGRESS.md`、`README.md`、PRD §16。
+- CFD 历史验证 PR #1/#2 按 ADR-017/ADR-020 关闭不合并（`state_reason=not_planned`，保留审计评论与分支），PR #5 独立处置；文档同步 `DECISIONS.md`、`ROADMAP.md`、`PROGRESS.md`、`README.md`、PRD §16。
+- 种子测试 `test/run.js:T-FIX-1` 断言从 `bin.galamoth` 改为 `bin.patchgate`；本地全量 `npm test` 通过（`run` 124/0、`patchgate` 181/0），远端 Ubuntu CI run `52974687932` **success**（commit `a8e115e`）。
 
 ### findings 来源契约（ROADMAP 近期项 3，ADR-019）
 - 新增 `src/patchgate/findings.js` 与 CLI `patchgate findings check|to-manifest <file>`：自动识别 SARIF 2.1.0、Semgrep / Gitleaks / Trivy / OSV 原生 JSON 与 PatchGate manifest，输出目标数/阻断数/规则清单/严重度分布；支持 `--format`、`--min-severity`、`--json`、`--out`。
