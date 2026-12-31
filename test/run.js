@@ -192,11 +192,12 @@ const sha = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('
   const mk = () => { mkApplyRepo(); const dao = path.join(ADir, 'src', 'UserDao.java'); const orig = fs.readFileSync(dao, 'utf8');
     return { dao, r: runApply(ADir, { unit: 'file', engine: 'test', fixer: (repo) => { fs.writeFileSync(dao, orig + '\n// touched, not fixed\n'); return { ok: true }; }, rulesDir: RDir, trustRepo: true, noTest: true }) }; };
   // C1 默认 local = soft：撤销候选提交（HEAD 回到 pre），但工作区保留瞎改，方便人继续调
-  { const _p1 = process.env.GALAMOTH_CI_ONLY_BLOCK, _p2 = process.env.GALAMOTH_ROLLBACK;   // v0.2.25.1：C1 验的是 local 默认 soft，必须不受外层 CI env 影响
-    delete process.env.GALAMOTH_CI_ONLY_BLOCK; delete process.env.GALAMOTH_ROLLBACK;
+  { const _p1 = process.env.GALAMOTH_CI_ONLY_BLOCK, _p2 = process.env.GALAMOTH_ROLLBACK, _p3 = process.env.CI;   // v0.2.25.1：C1 验的是 local 默认 soft，必须不受外层 CI env（含 CI=true）影响
+    delete process.env.GALAMOTH_CI_ONLY_BLOCK; delete process.env.GALAMOTH_ROLLBACK; delete process.env.CI;
     const { dao, r } = mk(); const head = gitForTest(ADir, ['rev-parse', 'HEAD']).out.trim();
     if (_p1 !== undefined) process.env.GALAMOTH_CI_ONLY_BLOCK = _p1; else delete process.env.GALAMOTH_CI_ONLY_BLOCK;
     if (_p2 !== undefined) process.env.GALAMOTH_ROLLBACK = _p2; else delete process.env.GALAMOTH_ROLLBACK;
+    if (_p3 !== undefined) process.env.CI = _p3; else delete process.env.CI;
     ok('T-APPLY-ROLLBACK-soft exit4 且 rolled>=1', r.exitCode === 4 && r.json.rolled >= 1, 'exit=' + r.exitCode + ' ' + JSON.stringify(r.json && { a: r.json.accepted, ro: r.json.rolled }));
     ok('T-APPLY-ROLLBACK-soft HEAD 已回退到候选提交前', !!head && !/galamoth apply/.test(gitForTest(ADir, ['log', '-1', '--format=%s']).out), head.slice(0, 8));
     ok('T-APPLY-ROLLBACK-soft 改动保留在工作区(可继续调)', /touched, not fixed/.test(fs.readFileSync(dao, 'utf8')));
