@@ -7,11 +7,15 @@
 
 ## 2026-12-31
 
+### 许可证确定：MIT（ADR-018）
+- 用户决策采用 MIT：新增 `LICENSE`（`Copyright (c) 2026 kusajin`），`package.json` 设 `"license": "MIT"`；`private: true` 保留以防误发 npm 包。
+- 文档同步：README 使用约定、PROGRESS 已知边界、ROADMAP 近期项 1 与开放问题 1、DECISIONS ADR-018。
+
 ### 独立仓库首次发布（`kusajin/PatchGate`）
 - 按 ADR-017 将本地 PatchGate 工作目录初始化为独立 git 仓库并推送 `main`（首 commit `fd6a5de`），目标仓库 `https://github.com/kusajin/PatchGate.git`。
 - 新增独立仓库卫生文件：`.gitignore`（排除 `.backup/`、`.workbuddy/`、`.galamoth/`、运行产物）、`.gitattributes`（统一 LF 避免跨平台 CRLF 破坏 shell 入口与 `rules.lock`）、`.github/workflows/ci.yml`（Node 20 跑 `policy check` / `pack validate` / `npm test`）。
 - 发布前清理：README/文档/agents/报告中的本机绝对路径改为占位符；`scripts/cfd-real-ab.js` 与 `scripts/cfd-ab-bench.js` 默认路径改为 `CFD_REPO` 或临时目录/当前目录；`README.md` 顶部与末尾段从"复制种子工程"重写为独立仓库定位；`package.json` 增加 repository/homepage、更新描述。
-- 发布前校验：全量 `npm test` 通过（`test/patchgate.test.js` 174/0），绝对路径与密钥扫描零命中；许可证仍未决定（`package.json` 保持 `UNLICENSED`），版本号暂沿用 `0.2.26`。
+- 发布前校验：全量 `npm test` 通过（`test/patchgate.test.js` 174/0），绝对路径与密钥扫描零命中；许可证当时仍未决定（同日稍后已定为 MIT，见上节），版本号暂沿用 `0.2.26`。
 - 独立 CI（Ubuntu / Node 20）首跑暴露 3 处跨平台与环境隔离缺陷，已逐一修复并最终全绿（run `52907588618` success；`run.js` 124 + `enh` 45 + `builtin` 8 + `sqlrw` 16 + `dispose-ext` 3 + `ci` 14 + `regress` 24 + `patchgate` 174 = 408 断言 0 失败）：
   1. `26159d1` `test/run.js` C1：外层 `CI=true` 导致 `apply` 选 `none` 回滚，测试中临时清 `CI` 并恢复；
   2. `7be94d6` `test/regress.test.js`：consent 测试同时隔离 POSIX `HOME` 与 Windows `USERPROFILE`，避免 runner 全局同意记录污染；

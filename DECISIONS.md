@@ -137,3 +137,10 @@
 - 决策：**PatchGate 将拥有独立新仓库；不把 PatchGate 合并到 CFD 仓库。** CFD 上的 PR 仅作为验证记录，后续处置（关闭/删除分支/vendored 副本）单独决策。
 - 理由：PatchGate 是模型无关的通用验收门，与 CFD 业务仓库生命周期解耦；避免 vendored 副本与上游代码漂移。
 - 影响：新仓库需要独立版本、许可证、README/文档入口与 CI；CFD 侧若要继续使用门禁，应以外部依赖/独立 action 引用新仓库，而非 vendoring。
+
+### ADR-018 采用 MIT 许可证开源
+- 日期：2026-12-31 / 状态：Accepted（用户明确决策：`mit`）
+- 背景：独立仓库发布后需明确第三方使用/修改/分发的授权边界；此前 `package.json` 为 `UNLICENSED`。
+- 决策：采用 **MIT License**，新增根目录 `LICENSE`（`Copyright (c) 2026 kusajin`），`package.json` 设 `"license": "MIT"`；`private: true` 保留，仅防止误执行 `npm publish`。
+- 理由：permissive 授权最利于 CLI / CI Action / MCP 在各语言仓库中被集成与二次分发；与种子工程 galamoth 同作者，不存在第三方版权冲突。
+- 影响：分发源码或实质部分时须保留版权与许可声明；软件按「原样」提供、不含担保；若后续引入第三方依赖或闭源企业功能，需单独评估 open-core 边界（不影响已按 MIT 发布的代码）。

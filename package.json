@@ -3,7 +3,7 @@
   "version": "0.2.26",
   "description": "PatchGate — model-independent AI patch verification gate; don't trust AI edits, trust verification results",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/kusajin/PatchGate.git"

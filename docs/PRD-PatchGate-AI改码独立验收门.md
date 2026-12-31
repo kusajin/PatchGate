@@ -459,7 +459,7 @@ patchgate ledger list --target "sqli-concat@UserDao.java"
 
 ## 15. 商业模式（草案）
 
-- **Open-core**：CLI/验收引擎开源（许可证待定，当前仓库 `UNLICENSED` 需先决策）；企业版收费。
+- **Open-core**：CLI/验收引擎以 **MIT** 开源（2026-12-31 已决策，ADR-018，`LICENSE`）；企业版收费。
 - **企业版**：审计台账/签名、SSO/RBAC、合规报告模板（等保/SOX/PCI-DSS）、策略包/领域包、私有部署支持、SLA。
 - **定价（待验证）**：按仓库/开发者/年订阅，或按团队席位；设计伙伴付费试点（2–3 家金融/支付团队）。
 - **领域包**：支付/金融 pack 可单独授权/订阅；后续扩展其他强监管场景。
@@ -468,11 +468,11 @@ patchgate ledger list --target "sqli-concat@UserDao.java"
 
 ## 16. 开放问题（待评审决策）
 
-1. 许可证与开源策略（当前 galamoth 为 `UNLICENSED/private`）。
+1. 许可证与开源策略：**已决策（2026-12-31，ADR-018）——MIT**（`LICENSE`；`package.json` `private: true` 仅防误发 npm 包）；剩余待定是否发布 npm 包与 open-core 企业功能边界。
 2. MVP 是否内置 galamoth scan，还是纯适配器（建议：保留内置作为默认，SARIF 适配为 P0）。
 3. 红→绿回放验证的实现方式（隔离环境跑旧代码+新测试 vs 要求提交 RED 证据）。
 4. 测试命令安全边界：是否允许任意 shell / 是否需要容器沙箱。
-5. 与 galamoth 的品牌/仓库关系：**已决策（2026-12-31，ADR-017）——PatchGate 独立新仓库，不合并进 CFD**；剩余待定为新仓库命名、来源署名与双向同步策略。
+5. 与 galamoth 的品牌/仓库关系：**已决策（2026-12-31，ADR-017）——PatchGate 独立新仓库，不合并进 CFD**；新仓库为 `https://github.com/kusajin/PatchGate.git`；剩余待定来源署名与双向同步策略。
 6. Windows 支持优先级（CFD 当前在 Windows + PowerShell）。
 7. 合规报告模板优先级（等保 vs SOX vs PCI-DSS）。
 8. 定价与包装（按仓库/按开发者/按扫描次数）。
