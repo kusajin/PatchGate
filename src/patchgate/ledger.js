@@ -11,6 +11,8 @@ const BODY_FIELDS = [
   'targets', 'tests', 'rollback', 'prev_sha256', 'checks', 'loop_id', 'round',
   // 多日 MR 观测维度（可选字段）：旧台账缺少这些键时 hashBody 跳过，哈希链向后兼容
   'mr_id', 'mode', 'changed_files', 'suppressed_count', 'advisory', 'test_selection_mode',
+  // 记录类型与人工评审（可选字段）：type 缺省视为 'run'；人审记录为 'human_review'
+  'type', 'ref_seq', 'reviewed_at', 'decision', 'reviewer',
 ];
 const SIG_ALG = 'hmac-sha256';
 const SIG_ALG_ED25519 = 'ed25519';
@@ -115,6 +117,7 @@ function appendLedger(filePath, report, opts = {}) {
     const seq = last && typeof last.seq === 'number' ? last.seq + 1 : 1;
     const rec = {
       seq,
+      type: 'run',
       run_id: report.run_id || null,
       finished_at: report.finished_at || new Date().toISOString(),
       repo: report.repo || null,
@@ -153,6 +156,51 @@ function appendLedger(filePath, report, opts = {}) {
     fs.appendFileSync(p, JSON.stringify(rec) + '\n');
     return rec;
   }, opts);
+}
+
+// 人工评审留痕：对 verdict=REVIEW 的运行记录追加 approve/reject，进同一哈希链（可选签名）。
+// refSeq/refRunId 必须命中一条真实 run 记录且其 verdict=REVIEW，防止对不存在/已通过的运行挂空审批。
+function appendReview(filePath, opts = {}) {
+  const p = path.resolve(filePath);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  const decision = String(opts.decision || '').toLowerCase();
+  if (!['approve', 'reject'].includes(decision)) throw new Error('decision 必须是 approve/reject');
+  const reviewer = String(opts.reviewer || process.env.PATCHGATE_REVIEWER || process.env.USERNAME || process.env.USER || 'unknown').trim() || 'unknown';
+  return withFileLock(p, () => {
+    const existing = readLedger(p);
+    let last = null;
+    for (const r of existing) { if (r && !r._corrupt && r.record_sha256) last = r; }
+    const seq = last && typeof last.seq === 'number' ? last.seq + 1 : 1;
+    const runs = existing.filter(r => r && !r._corrupt && (r.type || 'run') === 'run');
+    const ref = opts.refSeq != null
+      ? runs.find(r => r.seq === Number(opts.refSeq))
+      : (opts.runId ? runs.filter(r => r.run_id === opts.runId).pop() : null);
+    if (!ref) throw new Error('未找到要评审的运行记录（用 --seq 或 --run-id 定位）');
+    if (ref.verdict !== 'REVIEW') throw new Error('运行记录 seq=' + ref.seq + ' 的 verdict=' + ref.verdict + '，只有 REVIEW 记录需要人工评审');
+    const rec = {
+      seq, type: 'human_review',
+      run_id: ref.run_id, ref_seq: ref.seq,
+      reviewed_at: new Date().toISOString(),
+      repo: ref.repo || null,
+      decision, reviewer,
+      reason: String(opts.reason || ''),
+      prev_sha256: last ? last.record_sha256 : null,
+    };
+    rec.record_sha256 = hashBody(rec);
+    const priv = opts.privateKey ? resolveKeyMaterial(opts.privateKey, 'Ed25519 私钥') : null;
+    const key = opts.key || opts.signKey || null;
+    if (priv) { rec.sig_alg = SIG_ALG_ED25519; rec.sig = signEd25519(rec.record_sha256, priv); }
+    else if (key) { rec.sig_alg = SIG_ALG; rec.sig = signHash(rec.record_sha256, key); }
+    fs.appendFileSync(p, JSON.stringify(rec) + '\n');
+    return rec;
+  }, opts);
+}
+
+// 查询某次运行（seq 或 run_id）的最新人审结论；无审批返回 null。
+function latestReview(filePath, q = {}) {
+  const all = readLedger(filePath).filter(r => r && !r._corrupt && r.type === 'human_review');
+  const hits = all.filter(r => (q.refSeq != null ? r.ref_seq === Number(q.refSeq) : true) && (q.runId ? r.run_id === q.runId : true));
+  return hits.length ? hits[hits.length - 1] : null;
 }
 
 function queryLedger(filePath, q = {}) {
@@ -293,7 +341,8 @@ function aggregateRows(rows, labels) {
 }
 
 function statsLedger(filePath, q = {}) {
-  const rows = queryLedger(filePath, q);
+  // 人审记录不参与通过率/拦截率等观测口径，只统计运行记录
+  const rows = queryLedger(filePath, q).filter(r => (r.type || 'run') === 'run');
   const labels = q.labels === false ? {} : readLabels(filePath);
   const base = aggregateRows(rows, labels);
 
@@ -395,7 +444,7 @@ function verifyLedger(filePath, opts = {}) {
 }
 
 module.exports = {
-  appendLedger, readLedger, queryLedger, verifyLedger, statsLedger, readLabels, writeLabel,
+  appendLedger, appendReview, latestReview, readLedger, queryLedger, verifyLedger, statsLedger, readLabels, writeLabel,
   hashBody, signHash, signEd25519, verifyEd25519, resolveKeyMaterial, generateKeypair, keyFingerprint,
   SIG_ALG, SIG_ALG_ED25519, CHEAT_CHECKS,
 };

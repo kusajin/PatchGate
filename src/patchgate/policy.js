@@ -23,7 +23,18 @@ const DEFAULT_POLICY = {
   },
   forbidden_paths: ['**/pom.xml', '**/build.gradle', '**/build.gradle.kts', '.github/**', '**/package-lock.json', '**/pnpm-lock.yaml', '**/yarn.lock'],
   allowed_paths: null,
-  thresholds: { max_new_critical: 0, max_new_high: 0, max_new_files: null, max_changed_lines: null },
+  thresholds: { max_new_critical: 0, max_new_high: 0, max_new_files: null, max_changed_lines: null, max_hunks: null, max_file_bytes: null },
+  // PRD §20 六层判定的可执行键（L1 细节 / L3 契约与行为 / L5 安全不变量与反规避）
+  scope: { default_deny: false },
+  invariants: { enabled: true, mode: 'enforce' },
+  anti_evasion: { enabled: true, mode: 'advisory' },
+  contract_check: { enabled: true, mode: 'enforce' },
+  artifact: { forbid_symlink: true, max_file_bytes: null },
+  // L6 人审开关：auto=全自动（默认）；required=机械检查通过后仍需人审放行（exit 9）；on_risk=命中风险清单才要人审
+  human_review: {
+    mode: 'auto',
+    risk_checks: ['CONTRACT_CHANGED', 'BEHAVIOR_SIDE_EFFECT', 'EVASION_SUSPECTED', 'SECURITY_INVARIANT_REVIEW', 'RED_GREEN_COMPILE', 'ARTIFACT_ANOMALY'],
+  },
   rollback: { mode: 'auto' },
   ledger: { path: null, sign_key_env: 'PATCHGATE_LEDGER_KEY' },
   models: {
@@ -63,17 +74,26 @@ function deepMerge(base, over) {
 
 // 与 schema/policy.schema.json 保持同步；未知字段拒绝运行（fail-closed）
 const ALLOWED_KEYS = {
-  root: ['version', 'pack', 'targets', 'scanners', 'tests', 'forbidden_paths', 'allowed_paths', 'thresholds', 'rollback', 'ledger', 'models', 'suppressions'],
+  root: ['version', 'pack', 'targets', 'scanners', 'tests', 'forbidden_paths', 'allowed_paths', 'thresholds', 'rollback', 'ledger', 'models', 'suppressions', 'scope', 'invariants', 'anti_evasion', 'contract_check', 'artifact', 'human_review'],
   suppression: ['ruleId', 'file', 'line', 'reason', 'expires'],
   targets: ['source', 'require_preexisting', 'ids', 'mode'],
   tests: ['required', 'cmd', 'timeout_min', 'forbid_skipped', 'detect_weakened_tests', 'red_green_required', 'forbid_modify_existing_tests', 'forbidden_test_cmd_flags', 'selection', 'mutation'],
   selection: ['mode', 'rules', 'cmd_template', 'module_marker', 'fallback_cmd', 'max_cmds'],
   mutation: ['enabled', 'max_mutants', 'min_score', 'timeout_min', 'mode'],
-  thresholds: ['max_new_critical', 'max_new_high', 'max_new_files', 'max_changed_lines'],
+  thresholds: ['max_new_critical', 'max_new_high', 'max_new_files', 'max_changed_lines', 'max_hunks', 'max_file_bytes'],
+  scope: ['default_deny'],
+  invariants: ['enabled', 'mode'],
+  anti_evasion: ['enabled', 'mode'],
+  contract_check: ['enabled', 'mode'],
+  artifact: ['forbid_symlink', 'max_file_bytes'],
+  human_review: ['mode', 'risk_checks'],
   rollback: ['mode'],
   ledger: ['path', 'sign_key_env'],
   models: ['fixer_allowlist', 'verifier_allowlist', 'require_strong_verifier', 'require_cross_model'],
 };
+const CHECK_MODES = ['enforce', 'advisory'];
+const HUMAN_REVIEW_MODES = ['auto', 'required', 'on_risk'];
+const DEFAULT_RISK_CHECKS = ['CONTRACT_CHANGED', 'BEHAVIOR_SIDE_EFFECT', 'EVASION_SUSPECTED', 'SECURITY_INVARIANT_REVIEW', 'RED_GREEN_COMPILE', 'ARTIFACT_ANOMALY'];
 function unknownKeys(obj, section) {
   return Object.keys(obj).filter(k => !ALLOWED_KEYS[section].includes(k)).map(k => section + '.' + k);
 }
@@ -151,10 +171,31 @@ function validatePolicy(p) {
     if (!isObj(p.thresholds)) errors.push('thresholds 必须是对象');
     else {
       errors.push(...unknownKeys(p.thresholds, 'thresholds'));
-      for (const k of ['max_new_critical', 'max_new_high', 'max_new_files', 'max_changed_lines']) {
+      for (const k of ['max_new_critical', 'max_new_high', 'max_new_files', 'max_changed_lines', 'max_hunks']) {
         if (p.thresholds[k] != null && !(typeof p.thresholds[k] === 'number' && p.thresholds[k] >= 0)) errors.push('thresholds.' + k + ' 必须是非负数字');
       }
+      if (p.thresholds.max_file_bytes != null && !(typeof p.thresholds.max_file_bytes === 'number' && p.thresholds.max_file_bytes > 0)) errors.push('thresholds.max_file_bytes 必须是正数');
     }
+  }
+  for (const sect of ['scope', 'invariants', 'anti_evasion', 'contract_check', 'artifact', 'human_review']) {
+    if (p[sect] == null) continue;
+    if (!isObj(p[sect])) { errors.push(sect + ' 必须是对象'); continue; }
+    errors.push(...unknownKeys(p[sect], sect));
+  }
+  if (p.scope && p.scope.default_deny != null && typeof p.scope.default_deny !== 'boolean') errors.push('scope.default_deny 必须是布尔值');
+  for (const sect of ['invariants', 'anti_evasion', 'contract_check']) {
+    const s = p[sect];
+    if (!s) continue;
+    if (s.enabled != null && typeof s.enabled !== 'boolean') errors.push(sect + '.enabled 必须是布尔值');
+    if (s.mode != null && !CHECK_MODES.includes(s.mode)) errors.push(sect + '.mode 必须是 enforce/advisory');
+  }
+  if (p.artifact) {
+    if (p.artifact.forbid_symlink != null && typeof p.artifact.forbid_symlink !== 'boolean') errors.push('artifact.forbid_symlink 必须是布尔值');
+    if (p.artifact.max_file_bytes != null && !(typeof p.artifact.max_file_bytes === 'number' && p.artifact.max_file_bytes > 0)) errors.push('artifact.max_file_bytes 必须是正数');
+  }
+  if (p.human_review) {
+    if (p.human_review.mode != null && !HUMAN_REVIEW_MODES.includes(p.human_review.mode)) errors.push('human_review.mode 必须是 auto/required/on_risk');
+    if (p.human_review.risk_checks != null && (!Array.isArray(p.human_review.risk_checks) || p.human_review.risk_checks.some(x => typeof x !== 'string'))) errors.push('human_review.risk_checks 必须是字符串数组');
   }
   if (p.rollback != null) {
     if (!isObj(p.rollback)) errors.push('rollback 必须是对象');
@@ -236,4 +277,4 @@ function resolvePolicyPath(repoRoot, explicit) {
   return null;
 }
 
-module.exports = { DEFAULT_POLICY, deepMerge, validatePolicy, validateModelsConstraints, loadPolicy, resolvePolicyPath, parsePolicyText };
+module.exports = { DEFAULT_POLICY, deepMerge, validatePolicy, validateModelsConstraints, loadPolicy, resolvePolicyPath, parsePolicyText, DEFAULT_RISK_CHECKS };

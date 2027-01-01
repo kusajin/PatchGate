@@ -320,6 +320,20 @@
             "null"
           ],
           "minimum": 0
+        },
+        "max_hunks": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "max_file_bytes": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
         }
       }
     },
@@ -374,6 +388,99 @@
         },
         "require_cross_model": {
           "type": "boolean"
+        }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default_deny": {
+          "type": "boolean"
+        }
+      }
+    },
+    "invariants": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "enforce",
+            "advisory"
+          ]
+        }
+      }
+    },
+    "anti_evasion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "enforce",
+            "advisory"
+          ]
+        }
+      }
+    },
+    "contract_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "enforce",
+            "advisory"
+          ]
+        }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "forbid_symlink": {
+          "type": "boolean"
+        },
+        "max_file_bytes": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "human_review": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "required",
+            "on_risk"
+          ]
+        },
+        "risk_checks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     }

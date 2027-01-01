@@ -171,3 +171,17 @@
 - 理由：与主流标准/工具对齐，降低企业采用时的认知与合规成本；把不确定事项（open-core 拆分、Windows matrix、SLSA/in-toto 报告、定价）推迟到真实 MR 台账数据出现之后，避免过早锁定。
 - 影响：npm 发布需要维护者本地 `npm login` 或 CI `NPM_TOKEN`；本次先完成包结构、版本号、`npm pack` 安装冒烟与 `.github/workflows/publish.yml`（tag `v*` 触发、`--provenance`），实际 publish 待凭据就绪后执行。`bin` 仅暴露 `patchgate`，不再暴露种子名 `galamoth`。
 - 补充（发布前实测发现）：npm 上无作用域包名 `patchgate` 已被无关项目占用（`patchgate@0.3.3`，"Policy enforcement and rollback for AI agent code edits"，`shivae372-hub/patchgate`），故定名为 **`@kusajin/patchgate`**（`publishConfig.access: public`，registry 404 确认可用），命令名仍为 `patchgate`。安装方式：`npm i -g @kusajin/patchgate` 或 `npx -y @kusajin/patchgate`。
+
+### ADR-021 补齐 PRD §20 六层判定缺口（CI-05/10/11/12/14）+ L6 人工评审开关；明确 L1–L6 为内部模型并给出业界标准映射
+- 日期：2027-01-01 / 状态：Accepted（用户决策：「1.缺失的部分进行补充 2.人工评审这块做个开关 需要就打开就人工评审 关闭就自动」）
+- 背景：对照 PRD §20.3 的 14 个 CI 检查项审计，5 项缺失（CI-05/10/11/12/13）、4 项部分（CI-02/03/04/14）。同时确认「L1–L6」是本 PRD 自定义内部检查分层，**不是业界标准**；业界真实分级为 OWASP ASVS 5.0（L1–L3 验证要求）、OWASP SAMM（0–3 + AI 辅助开发指引）、OWASP DSOVS（0–3）、SLSA Build L0–L3、CMMI ML 0–5（组织过程能力，与单次补丁审核无关）。
+- 决策：
+  1. **CI-10 安全不变量**（`diff.js:scanSecurityInvariants`，`invariants` 默认 enforce）：删除 `@PreAuthorize/@Secured/@RolesAllowed` 等鉴权注解、`@CrossOrigin("*")`、`csrf().disable()`、新增空 catch、MD5/SHA-1/DES/ECB 降级、`@SuppressWarnings` 压制安全告警 → `SECURITY_INVARIANT_WEAKENED` exit 7；advisory 模式进人审风险清单。
+  2. **CI-11 反规避**（`gate.js` `anti_evasion` 阶段，默认 advisory）：换规则集（noEnhance）独立复扫 + 字符串拆分/压制注解启发式 → `EVASION_SUSPECTED`；enforce 可升级为 exit 7。
+  3. **CI-05 公共契约**（新增 `src/patchgate/contract.js`，复用 `src/apisig.js`，`contract_check` 默认 enforce，仅补丁含 .java）：对临时 base worktree 与候选提交各采一次 public 签名，diff 出类删除/继承变化/方法删除与签名变更/字段删除与类型变更 → `CONTRACT_*` exit 7；新增重载不算违规。
+  4. **CI-12 行为副作用**（`scanBehaviorSideEffects`，REVIEW 级）：`@Transactional`/`synchronized` 删除/线程池/超时/缓存注解/`serialVersionUID` 变更进 `behavior_side_effects`，不直接 FAIL，由人审开关消费。
+  5. **CI-14 与 L1 细节**：`artifact.forbid_symlink`（默认 true，symlink → exit 7）与 `max_file_bytes`（超限进人审清单）；`scope.default_deny`（未配 allowed_paths 时全量 OUT_OF_SCOPE）；`thresholds.max_hunks`（TOO_MANY_HUNKS）。
+  6. **L6 人工评审开关**：`human_review.mode: auto|required|on_risk`（默认 auto）；`required`/`on_risk` 命中风险清单（`risk_checks` 默认含 CONTRACT_CHANGED / BEHAVIOR_SIDE_EFFECT / EVASION_SUSPECTED / SECURITY_INVARIANT_REVIEW / RED_GREEN_COMPILE / ARTIFACT_ANOMALY）时，机械检查通过仍返回 **exit 9 REVIEW**；CI composite action 对 exit 9 放行（PR 评论标注"需人工评审"、commit status 描述 REVIEW）；审批用 `patchgate review approve|reject <台账> (--seq|--run-id)` 追加 `type:"human_review"` 记录进同一哈希链（支持 HMAC/Ed25519），对不存在/非 REVIEW 的 run 挂空审批 fail-closed 拒绝；`ledger stats` 观测口径只统计 run 记录。
+  7. **CI-08 口径收紧**：红→绿回放中旧代码编译失败不再算"有效红"——human_review 非 auto 时进人审清单，auto 模式 fail-closed（RED_GREEN_COMPILE）。
+  8. **CI-13（JaCoCo 覆盖度）暂缓**：依赖 Java 构建产物解析，待真实目标仓数据后再实现。
+- 影响：exit 9 是新增公共退出码（0.x 阶段允许）；`contract_check` 对含 .java 补丁每轮多建一个临时 worktree（用完即删）；反规避复扫在 resolve 模式有目标时多跑一次内置扫描；对外沟通"达标水平"时应使用 ASVS/SAMM/DSOVS/SLSA 的语言，而非宣称"达到 L5"。

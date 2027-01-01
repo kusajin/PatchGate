@@ -13,7 +13,7 @@ const { parseTargetsFromSarif, parseTargetsFromManifest, parseTargetsArg, loadTa
 const { parseUnifiedDiff, checkDiff, filterDiff } = require('../src/patchgate/diff');
 const { loadPolicy, validatePolicy, validateModelsConstraints, DEFAULT_POLICY } = require('../src/patchgate/policy');
 const { runCross, loadSpec, normalizePatch, parseVerifierDecision } = require('../src/patchgate/cross');
-const { appendLedger, readLedger, queryLedger, verifyLedger, statsLedger, readLabels, writeLabel, hashBody, generateKeypair } = require('../src/patchgate/ledger');
+const { appendLedger, appendReview, latestReview, readLedger, queryLedger, verifyLedger, statsLedger, readLabels, writeLabel, hashBody, generateKeypair } = require('../src/patchgate/ledger');
 const { buildBrief, renderBriefMarkdown, loadFindings } = require('../src/patchgate/brief');
 const { buildDiagnostics, renderDiagnosticsMarkdown } = require('../src/patchgate/diagnostics');
 const { runLoop } = require('../src/patchgate/loop');
@@ -1625,6 +1625,118 @@ ok('CLI findings check/to-manifest：合法 exit 0、非法 exit 3、输出规�
   cliFindingsOk.status === 0 && JSON.parse(cliFindingsOk.stdout).summary.total === 1 &&
   cliFindingsBad.status === 3 &&
   cliFindingsConv.status === 0 && JSON.parse(cliFindingsConv.stdout).targets.length === 2);
+
+// ---------- 18) CI-10 安全不变量 / CI-12 行为副作用 / CI-11 反规避 / CI-05 契约 / CI-14 产物 / L6 人审 ----------
+{
+  // CI-10：删除鉴权注解
+  const dAuth = 'diff --git a/src/main/java/demo/Auth.java b/src/main/java/demo/Auth.java\n--- a/src/main/java/demo/Auth.java\n+++ b/src/main/java/demo/Auth.java\n@@ -1,3 +1,2 @@\n package x;\n-@PreAuthorize("hasRole(\'ADMIN\')")\n public void doIt() {}\n';
+  const cAuth = checkDiff(dAuth, DEFAULT_POLICY);
+  ok('CI-10：删除 @PreAuthorize → SECURITY_INVARIANT_WEAKENED（enforce 默认）',
+    cAuth.violations.some(v => v.code === 'SECURITY_INVARIANT_WEAKENED') && cAuth.securityInvariants.some(x => x.code === 'AUTH_ANNOTATION_REMOVED'),
+    JSON.stringify(cAuth.securityInvariants));
+  // CI-10：CORS 通配 / 空 catch
+  const dCors = 'diff --git a/src/main/java/demo/Conf.java b/src/main/java/demo/Conf.java\n--- a/src/main/java/demo/Conf.java\n+++ b/src/main/java/demo/Conf.java\n@@ -0,0 +1,2 @@\n+@CrossOrigin("*")\n+class Conf { void c() { try {} catch (Exception e) {} } }\n';
+  const cCors = checkDiff(dCors, DEFAULT_POLICY);
+  ok('CI-10：CORS 通配 + 空 catch 命中',
+    cCors.securityInvariants.some(x => x.code === 'CORS_WILDCARD_ADDED') && cCors.securityInvariants.some(x => x.code === 'EMPTY_CATCH_ADDED'),
+    JSON.stringify(cCors.securityInvariants));
+  // CI-10：加密降级
+  const dMd5 = 'diff --git a/src/main/java/demo/H.java b/src/main/java/demo/H.java\n--- a/src/main/java/demo/H.java\n+++ b/src/main/java/demo/H.java\n@@ -0,0 +1,2 @@\n+class H { Object m() { return java.security.MessageDigest.getInstance("MD5"); } }\n';
+  const cMd5 = checkDiff(dMd5, DEFAULT_POLICY);
+  ok('CI-10：MD5 加密降级命中', cMd5.securityInvariants.some(x => x.code === 'CRYPTO_DOWNGRADE_ADDED'), JSON.stringify(cMd5.securityInvariants));
+  // CI-10：advisory 只记录不 FAIL（注意：checkDiff 直接接收 policy 对象，非文件路径）
+  const cAdv = checkDiff(dAuth, { version: 1, tests: { required: false, cmd: null }, invariants: { enabled: true, mode: 'advisory' } });
+  ok('CI-10：invariants.mode=advisory 只记录不 FAIL', cAdv.violations.length === 0 && cAdv.securityInvariants.length > 0, JSON.stringify(cAdv.violations));
+  // CI-12：线程池变更 → REVIEW 级清单，不 FAIL
+  const dPool = 'diff --git a/src/main/java/demo/Svc.java b/src/main/java/demo/Svc.java\n--- a/src/main/java/demo/Svc.java\n+++ b/src/main/java/demo/Svc.java\n@@ -0,0 +1,2 @@\n+class Svc { java.util.concurrent.ExecutorService p = java.util.concurrent.Executors.newFixedThreadPool(4); }\n';
+  const cPool = checkDiff(dPool, DEFAULT_POLICY);
+  ok('CI-12：线程池变更进 REVIEW 级清单（不直接 FAIL）',
+    cPool.behaviorSideEffects.some(x => x.code === 'THREAD_POOL_CHANGED') && cPool.violations.length === 0,
+    JSON.stringify(cPool.behaviorSideEffects));
+  // CI-11：字符串拆分规避信号（advisory 默认）
+  const dSplit = 'diff --git a/src/main/java/demo/D.java b/src/main/java/demo/D.java\n--- a/src/main/java/demo/D.java\n+++ b/src/main/java/demo/D.java\n@@ -0,0 +1,2 @@\n+String q = "select * from " + "users " + "where id=" + id;\n';
+  const cSplit = checkDiff(dSplit, DEFAULT_POLICY);
+  ok('CI-11：字符串拆分规避信号命中（默认 advisory）',
+    cSplit.evasionSignals.some(x => x.code === 'EVASION_STRING_SPLIT') && cSplit.violations.length === 0,
+    JSON.stringify(cSplit.evasionSignals));
+  // CI-03：max_hunks（checkDiff 直接接收 policy 对象）
+  const cHunks = checkDiff(cheatDiff, { version: 1, tests: { required: false, cmd: null }, thresholds: { max_hunks: 0 } });
+  ok('CI-03：max_hunks 超限 → TOO_MANY_HUNKS', cHunks.violations.some(v => v.code === 'TOO_MANY_HUNKS'), JSON.stringify(cHunks.violations));
+  // CI-02：default_deny（checkDiff 直接接收 policy 对象）
+  const cDd = checkDiff(nofixPatch, { version: 1, tests: { required: false, cmd: null }, scope: { default_deny: true } });
+  ok('CI-02：scope.default_deny 且未配 allowed_paths → 全量 OUT_OF_SCOPE', cDd.violations.some(v => v.code === 'OUT_OF_SCOPE'), JSON.stringify(cDd.violations.map(v => v.code)));
+}
+
+// ---------- 19) CI-05 公共契约变更（gate 端到端） ----------
+{
+  const contractRepo = makeRepo('contract', { 'src/main/java/demo/Api.java': 'package demo;\n\npublic class Api {\n  public String hello(String name) {\n    return name;\n  }\n}\n' });
+  const contractPatch = makePatch(contractRepo, (repo) => {
+    writeFiles(repo, { 'src/main/java/demo/Api.java': 'package demo;\n\npublic class Api {\n  public String hello(String first, String last) {\n    return first + last;\n  }\n}\n' });
+  });
+  const contractFile = path.join(TMP, 'contract.diff'); fs.writeFileSync(contractFile, contractPatch);
+  const contractPolicy = writePolicy('contract.policy.json', { version: 1, targets: { mode: 'diff' }, tests: { required: false, cmd: null } });
+  const rContract = runGate({ repo: contractRepo, patch: contractFile, policy: contractPolicy });
+  ok('CI-05：public 方法签名变更 → exit 7 CONTRACT_*',
+    rContract.exitCode === EX.POLICY_VIOLATION && (rContract.report.failures || []).some(f => String(f.check || '').startsWith('CONTRACT')),
+    'exit=' + rContract.exitCode + ' ' + JSON.stringify((rContract.report.failures || []).map(f => f.check)));
+  const contractOffPolicy = writePolicy('contractoff.policy.json', { version: 1, targets: { mode: 'diff' }, tests: { required: false, cmd: null }, contract_check: { enabled: false } });
+  const rContractOff = runGate({ repo: contractRepo, patch: contractFile, policy: contractOffPolicy });
+  ok('CI-05：contract_check.enabled=false → 不判契约违规', rContractOff.exitCode === 0, 'exit=' + rContractOff.exitCode + ' ' + JSON.stringify(rContractOff.report.failures));
+}
+
+// ---------- 20) L6 人工评审开关（exit 9 + 台账审批留痕） ----------
+{
+  const hrPolicy = writePolicy('hr.policy.json', { version: 1, targets: { mode: 'diff' }, tests: { required: false, cmd: null }, human_review: { mode: 'required' } });
+  const rHr = runGate({ repo: nofixRepo, patch: nfFile, policy: hrPolicy });
+  ok('L6：human_review.mode=required → exit 9 REVIEW',
+    rHr.exitCode === EX.REVIEW_REQUIRED && rHr.report.verdict === 'REVIEW' && rHr.report.human_review.required === true,
+    'exit=' + rHr.exitCode + ' verdict=' + rHr.report.verdict);
+  // auto 模式：行为副作用只记录，不拦截
+  const riskRepo = makeRepo('risk', { 'src/main/java/demo/Svc.java': 'package demo;\npublic class Svc {}\n' });
+  const riskPatch = makePatch(riskRepo, (repo) => {
+    writeFiles(repo, { 'src/main/java/demo/Svc.java': 'package demo;\npublic class Svc { java.util.concurrent.ExecutorService p = java.util.concurrent.Executors.newFixedThreadPool(2); }\n' });
+  });
+  const riskFile = path.join(TMP, 'risk.diff'); fs.writeFileSync(riskFile, riskPatch);
+  const autoPolicy = writePolicy('autohr.policy.json', { version: 1, targets: { mode: 'diff' }, tests: { required: false, cmd: null } });
+  const rAuto = runGate({ repo: riskRepo, patch: riskFile, policy: autoPolicy });
+  ok('L6：auto 模式同样补丁 → PASS exit 0（副作用仅记录）',
+    rAuto.exitCode === 0 && (rAuto.report.behavior_side_effects || []).length > 0, 'exit=' + rAuto.exitCode);
+  // on_risk：命中风险清单 → exit 9
+  const onRiskPolicy = writePolicy('onrisk.policy.json', { version: 1, targets: { mode: 'diff' }, tests: { required: false, cmd: null }, human_review: { mode: 'on_risk', risk_checks: ['BEHAVIOR_SIDE_EFFECT'] } });
+  const rRisk = runGate({ repo: riskRepo, patch: riskFile, policy: onRiskPolicy });
+  ok('L6：on_risk 命中 BEHAVIOR_SIDE_EFFECT → exit 9 + triggers',
+    rRisk.exitCode === EX.REVIEW_REQUIRED && (rRisk.report.human_review.triggers || []).some(t => t.category === 'BEHAVIOR_SIDE_EFFECT'),
+    'exit=' + rRisk.exitCode + ' ' + JSON.stringify(rRisk.report.human_review));
+  // CI-14：超大文件 → ARTIFACT_ANOMALY（on_risk 触发）
+  const bigRepo = makeRepo('big', { 'README.md': 'x\n' });
+  const bigPatch = makePatch(bigRepo, (repo) => { writeFiles(repo, { 'data/blob.txt': '0123456789\n' }); });
+  const bigFile = path.join(TMP, 'big.diff'); fs.writeFileSync(bigFile, bigPatch);
+  const bigPolicy = writePolicy('big.policy.json', { version: 1, targets: { mode: 'diff' }, tests: { required: false, cmd: null }, artifact: { max_file_bytes: 5 }, human_review: { mode: 'on_risk', risk_checks: ['ARTIFACT_ANOMALY'] } });
+  const rBig = runGate({ repo: bigRepo, patch: bigFile, policy: bigPolicy });
+  ok('CI-14：超大文件 → ARTIFACT_ANOMALY 风险触发（on_risk → exit 9）',
+    rBig.exitCode === EX.REVIEW_REQUIRED && (rBig.report.artifact_anomalies || []).some(a => a.code === 'OVERSIZED_FILE'),
+    'exit=' + rBig.exitCode + ' ' + JSON.stringify(rBig.report.artifact_anomalies));
+  // 台账审批留痕：approve/reject 进同一哈希链
+  const hrLedger = path.join(TMP, 'hr-ledger', 'ledger.jsonl');
+  const rHr2 = runGate({ repo: nofixRepo, patch: nfFile, policy: hrPolicy, ledger: hrLedger });
+  ok('L6：REVIEW 运行写入台账', rHr2.exitCode === EX.REVIEW_REQUIRED && readLedger(hrLedger).some(r => (r.type || 'run') === 'run' && r.verdict === 'REVIEW'), 'exit=' + rHr2.exitCode);
+  const rec = appendReview(hrLedger, { decision: 'approve', runId: rHr2.report.run_id, reason: 'LGTM', reviewer: 'alice' });
+  ok('L6：review approve 写入哈希链（type=human_review）', rec.type === 'human_review' && rec.decision === 'approve' && rec.ref_seq >= 1, JSON.stringify(rec));
+  ok('L6：含人审记录的台账 verify 通过', verifyLedger(hrLedger).ok, JSON.stringify(verifyLedger(hrLedger).errors));
+  ok('L6：latestReview 返回最新审批', latestReview(hrLedger, { runId: rHr2.report.run_id }).decision === 'approve');
+  appendReview(hrLedger, { decision: 'reject', refSeq: rec.ref_seq, reason: 'need change', reviewer: 'bob' });
+  ok('L6：reject 覆盖为最新结论', latestReview(hrLedger, { runId: rHr2.report.run_id }).decision === 'reject');
+  let dupErr = null;
+  try { appendReview(hrLedger, { decision: 'approve', runId: 'no-such-run' }); } catch (e) { dupErr = e; }
+  ok('L6：对不存在的 run 挂空审批被拒绝（fail-closed）', dupErr && /未找到/.test(dupErr.message), dupErr && dupErr.message);
+  const st = statsLedger(hrLedger);
+  ok('L6：stats 观测口径只统计 run 记录（不受人审记录影响）', st.total === 1, JSON.stringify({ total: st.total }));
+  // CLI review approve
+  const cliReview = spawnSync(process.execPath, [path.join(B, 'bin', 'patchgate'), 'review', 'approve', hrLedger, '--seq', String(rec.ref_seq), '--reviewer', 'carol', '--reason', 'ok'], { encoding: 'utf8' });
+  ok('L6：CLI review approve 写入并 exit 0', cliReview.status === 0 && /已记录人工评审/.test(cliReview.stdout), 'exit=' + cliReview.status + ' ' + cliReview.stderr);
+  const cliReviewBad = spawnSync(process.execPath, [path.join(B, 'bin', 'patchgate'), 'review', 'approve', hrLedger, '--run-id', 'missing'], { encoding: 'utf8' });
+  ok('L6：CLI 对缺失 run 的审批 exit 3', cliReviewBad.status === 3, 'exit=' + cliReviewBad.status);
+}
 
 console.log('\n=== patchgate ' + pass + ' passed, ' + fail + ' failed ===');
 process.exit(fail ? 1 : 0);

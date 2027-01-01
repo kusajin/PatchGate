@@ -7,7 +7,7 @@ const { runGate } = require('../src/patchgate/gate');
 const { loadPolicy, resolvePolicyPath } = require('../src/patchgate/policy');
 const { validatePack, resolvePackDir, loadPack, mergePackIntoPolicy } = require('../src/patchgate/pack');
 const { parseTargetsArg, loadTargetsFromFile } = require('../src/patchgate/targets');
-const { queryLedger, verifyLedger, statsLedger, readLabels, writeLabel, generateKeypair } = require('../src/patchgate/ledger');
+const { queryLedger, verifyLedger, statsLedger, readLabels, writeLabel, generateKeypair, appendReview, latestReview } = require('../src/patchgate/ledger');
 const { buildBrief, renderBriefMarkdown, loadFindings } = require('../src/patchgate/brief');
 const { buildDiagnostics, renderDiagnosticsMarkdown } = require('../src/patchgate/diagnostics');
 const { runLoop } = require('../src/patchgate/loop');
@@ -32,6 +32,7 @@ function usage() {
   patchgate ledger keygen [--out <dir>] [--json]
   patchgate ledger label <ledger.jsonl> --run-id <id> (--false-positive|--true-positive) [--reason <text>]
   patchgate ledger observe <ledger.jsonl> [--since <ISO>] [--until <ISO>] [--mr <id>] [--out <report.md>] [--json]
+  patchgate review approve|reject <ledger.jsonl> (--seq <n> | --run-id <id>) [--reason "..."] [--reviewer 名字]
   patchgate brief [--repo <dir>] [--policy <file>] [--findings <file>] [--targets <csv>] [--out <brief.md>] [--json]
   patchgate diagnose <report.json> [--previous-patch <diff>] [--json]
   patchgate loop --fix-cmd <cmd> [--repo <dir>] [--policy <file>] [--findings <file>] [--targets <csv>]
@@ -134,6 +135,10 @@ function parseArgs(argv) {
     else if (x.startsWith('--min-severity=')) a.minSeverity = x.slice(14);
     else if (x === '--run-id') a.runId = argv[++i];
     else if (x.startsWith('--run-id=')) a.runId = x.slice(9);
+    else if (x === '--seq') a.seqNum = argv[++i];
+    else if (x.startsWith('--seq=')) a.seqNum = x.slice(6);
+    else if (x === '--reviewer') a.reviewer = argv[++i];
+    else if (x.startsWith('--reviewer=')) a.reviewer = x.slice(11);
     else if (x === '--false-positive') a.falsePositive = true;
     else if (x === '--true-positive') a.falsePositive = false;
     else if (x === '--reason') a.reason = argv[++i];
@@ -293,11 +298,37 @@ function main() {
     });
     if (a.json) process.stdout.write(JSON.stringify(rows, null, 2) + '\n');
     else for (const r of rows) {
+      const isReview = (r.type || 'run') === 'human_review';
+      if (isReview) {
+        process.stdout.write('#' + r.seq + ' [review] ' + r.decision + ' run=' + r.run_id + ' ref_seq=' + r.ref_seq + ' reviewer=' + r.reviewer +
+          (r.reason ? ' — ' + r.reason : '') + ' ' + r.reviewed_at + '\n');
+        continue;
+      }
       process.stdout.write('#' + r.seq + ' ' + r.run_id + ' ' + r.verdict + ' (exit ' + r.reason_code + ') ' + r.finished_at +
         ' targets=' + (r.targets || []).map(t => t.id + ':' + t.pre + '->' + t.post).join(',') +
-        ' rollback=' + (r.rollback || '-') + '\n');
+        ' rollback=' + (r.rollback || '-') +
+        (r.verdict === 'REVIEW' ? (' review=' + ((latestReview(path.resolve(f), { refSeq: r.seq }) || {}).decision || 'pending')) : '') + '\n');
     }
     process.exitCode = 0;
+    return;
+  }
+  if (cmd === 'review' && (a._[1] === 'approve' || a._[1] === 'reject')) {
+    // L6 人工评审留痕：对 verdict=REVIEW 的运行记录追加 approve/reject（进同一哈希链）
+    const f = a._[2];
+    if (!f) { process.stderr.write('用法: patchgate review approve|reject <ledger.jsonl> (--seq <n> | --run-id <id>) [--reason "..."] [--reviewer 名字]\n'); process.exit(3); }
+    try {
+      const rec = appendReview(path.resolve(f), {
+        decision: a._[1],
+        refSeq: a.seqNum != null ? Number(a.seqNum) : null,
+        runId: a.runId || null,
+        reason: a.reason || '',
+        reviewer: a.reviewer || null,
+        key: process.env[a.keyEnv || 'PATCHGATE_LEDGER_KEY'] || null,
+        privateKey: process.env.PATCHGATE_LEDGER_PRIVKEY || null,
+      });
+      process.stdout.write('✅ 已记录人工评审: #' + rec.seq + ' ' + rec.decision + ' run=' + rec.run_id + ' (ref #' + rec.ref_seq + ') reviewer=' + rec.reviewer + '\n');
+      process.exitCode = 0;
+    } catch (e) { process.stderr.write('❌ ' + e.message + '\n'); process.exit(3); }
     return;
   }
   if (cmd === 'ledger' && a._[1] === 'verify') {

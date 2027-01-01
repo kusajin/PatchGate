@@ -93,7 +93,7 @@ PRD 给出的「最硬的技术差异」三件事，仍适用：
 
 1. ✅ 分发与商业化：**MIT + npm 主分发 `@kusajin/patchgate` + `npx -y @kusajin/patchgate`**；暂不拆 open-core 企业版，付费边界预留给托管证据历史、SSO、组织策略、合规报告与审计日志（参照 Prowler / Semgrep / Gitleaks / Open Core Ventures）。
 2. ✅ 内置 scan 边界：长期纯适配器，内置 `scan` 仅作零配置 bootstrap，生产判定走外部 SARIF（ADR-019）。
-3. ✅ 红→绿回放：由门禁在隔离 worktree 上复算（SWE-bench fail-to-pass / pass-to-pass 模式），不依赖 AI 自报 RED 证据；待补 `bench` 双向门禁自检（参考补丁必过、空补丁必败）。
+3. ✅ 红→绿回放：由门禁在隔离 worktree 上复算（SWE-bench fail-to-pass / pass-to-pass 模式），不依赖 AI 自报 RED 证据；✅ 双向门禁自检已含（红→绿回放 + 变异测试 + 编译失败不算有效红，ADR-021）。
 4. ✅ 测试命令安全边界：policy 白名单/禁改测试 → 生产独立 CI job 且无长期 secret → Linux 可选 `bwrap`/gVisor；Windows/macOS 明确为降级模式，不宣称容器级隔离（容器共享内核不是安全边界）。
 5. ✅ 品牌/仓库关系：独立仓库 `kusajin/PatchGate`（ADR-017），保留 galamoth 来源署名，单向同步（PatchGate 为主、galamoth 按需 cherry-pick）。
 6. ✅ 版本号：`0.1.0`（SemVer 2.0.0，命令/flag/退出码/报告 schema 冻结后发 `1.0.0`）；CFD 历史 PR #1/#2 关闭不合并，PR #5 独立处置。
@@ -106,3 +106,12 @@ PRD 给出的「最硬的技术差异」三件事，仍适用：
 
 - 本文件是**面向执行的统一视图**，不替代 PRD。
 - 阶段划分与壁垒分析源自 PRD §7 / §14 / §19 / §26 / §27；当本文件与 PRD 冲突时，以本文件的「实际状态」为准（PRD 部分内容写于 MVP 之前，已被实际进度超越，如 §18 建议 TS 而实际采用 Node 纯 JS）。
+
+---
+
+## 8. 2027-01-01 增补：六层判定缺口已补齐（ADR-021）
+
+- **L3/L5 核心缺口已落地**：CI-05 公共契约（`contract.js` + 双 worktree 签名 diff）、CI-10 安全不变量（`invariants`）、CI-11 反规避（`anti_evasion` 复扫 + 启发式）、CI-12 行为副作用（REVIEW 级）、CI-14 symlink/超大文件、CI-02 default_deny、CI-03 max_hunks。
+- **L6 人审开关**：`human_review.mode: auto|required|on_risk` + exit 9 REVIEW + `patchgate review approve/reject` 台账留痕；CI composite action 对 exit 9 放行并标注。
+- **延迟项**：CI-13 JaCoCo 覆盖度（需真实目标仓数据）；bench 双向门禁自检的"空补丁必败"显式探针（当前由红→绿回放 + 变异测试覆盖主要面）。
+- **对外表述约束**：L1–L6 是内部模型，不是业界标准；达标水平用 OWASP ASVS 5.0 / SAMM / DSOVS / SLSA 语言（见 PRD §20.0 与 ADR-021）。

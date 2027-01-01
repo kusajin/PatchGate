@@ -56,7 +56,7 @@ PatchGate 是**模型无关的 AI 改码独立验收门**：输入任意 AI 补�
 ## 3. 验证阶段流（`runGate`）
 
 ```
-preflight → pre_scan → apply_patch → policy_check → post_scan → tests → verdict → report
+preflight → pre_scan → apply_patch → policy_check → contract_check → artifact_check → post_scan → anti_evasion → tests → mutation → verdict → report
 ```
 
 | 阶段 | 做什么 | 失败退出码 |
@@ -64,10 +64,14 @@ preflight → pre_scan → apply_patch → policy_check → post_scan → tests 
 | `preflight` | 校验输入/仓库/policy/pack；定位 base commit；解析 diff 文件列表 | 3 `INVALID_INPUT` |
 | `pre_scan` | 隔离 worktree 内补丁前扫描（内置 + 外部）；校验目标（resolve 模式） | 2 `ENV_UNAVAILABLE` / 5 `INVALID_TARGET` |
 | `apply_patch` | 应用补丁 + 候选提交；确认工作区干净 | 6 `PATCH_FAILED` |
-| `policy_check` | 防乱改检查（禁改路径/越界/测试作弊/规模）+ 测试命令禁用标志 | 7 `POLICY_VIOLATION` |
+| `policy_check` | 防乱改检查（禁改路径/越界/测试作弊/规模/安全不变量 CI-10）+ 测试命令禁用标志 | 7 `POLICY_VIOLATION` |
+| `contract_check` | CI-05：临时 base worktree 与候选提交的公共签名 diff（Java） | 7 `CONTRACT_*` |
+| `artifact_check` | CI-14：symlink / 超大文件 | 7 `SYMLINK_FILE` |
 | `post_scan` | 补丁后扫描；目标是否消失；新增 High/Critical 阈值 | 1 `TARGET_STILL_PRESENT` / 7 `POLICY_VIOLATION` |
-| `tests` | 执行测试命令 + 防假绿（跳过/篡改/弱化）+ 可选红→绿回放 | 4 `TEST_FAILED` / 2 `ENV_UNAVAILABLE` / 7 |
-| `verdict` | 汇总裁决（PASS/FAIL） | — |
+| `anti_evasion` | CI-11：换规则集独立复扫 + 字符串拆分/压制注解启发式 | 7 `EVASION_SUSPECTED`（enforce） |
+| `tests` | 执行测试命令 + 防假绿（跳过/篡改/弱化）+ 可选红→绿回放（编译失败不算有效红） | 4 `TEST_FAILED` / 2 `ENV_UNAVAILABLE` / 7 |
+| `mutation` | 可选变异测试（test effectiveness score） | 2 / 7 `MUTATION_SCORE_LOW` |
+| `verdict` | 汇总裁决（PASS / FAIL / REVIEW） | — |
 | `report` | 写 report.json/md、台账、事件 | — |
 
 每个阶段以事件形式输出（`--events` NDJSON）：`{stage, status, detail, ts}`，status ∈ `start|ok|fail|skip|warn`。
@@ -85,8 +89,9 @@ preflight → pre_scan → apply_patch → policy_check → post_scan → tests 
 | 4 | `TEST_FAILED` | 测试失败 | 看 `report.json` 的 `tests.output_tail` |
 | 5 | `INVALID_TARGET` | 无效目标（补丁前不存在/不阻断/空目标） | 核对 target 或改用 diff 模式 |
 | 6 | `PATCH_FAILED` | 补丁应用/候选提交失败 | 检查 diff 与 base 是否匹配 |
-| 7 | `POLICY_VIOLATION` | 策略违规（禁改路径/测试作弊/新增高危等） | 看 `violations[].code` |
+| 7 | `POLICY_VIOLATION` | 策略违规（禁改路径/测试作弊/新增高危/安全不变量/契约变更等） | 看 `violations[].code` |
 | 8 | `ROLLBACK_FAILED` | 回滚失败 | 检查隔离 worktree 状态 |
+| 9 | `REVIEW_REQUIRED` | 机械检查通过，需人工评审（`human_review.mode: required/on_risk`） | 按 `human_review.triggers` 人审后 `patchgate review approve/reject` 留痕；CI 对 exit 9 放行并标注 REVIEW |
 
 ---
 

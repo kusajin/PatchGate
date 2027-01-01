@@ -22,7 +22,8 @@ function parseArgs(argv) {
 function renderPrComment(r) {
   const L = [];
   const pass = r && r.verdict === 'PASS';
-  L.push('## PatchGate 独立验收：' + (pass ? '✅ PASS' : '❌ FAIL'));
+  const review = r && r.verdict === 'REVIEW';
+  L.push('## PatchGate 独立验收：' + (pass ? '✅ PASS' : (review ? '⚠️ REVIEW（需人工评审）' : '❌ FAIL')));
   L.push('');
   if (!r) {
     L.push('> 未找到有效 `report.json`，按 fail-closed 视为失败。');
@@ -66,6 +67,24 @@ function renderPrComment(r) {
   const v = (r.policy_checks && r.policy_checks.violations) || [];
   if (!v.length) L.push('- 无违规');
   else for (const x of v) L.push('- ❌ `' + x.code + '`：' + redactString(String(x.msg || '')));
+  if (r.contract_changes && r.contract_changes.length) {
+    L.push('- 公共契约变更（' + r.contract_changes.length + '）：' + r.contract_changes.slice(0, 8).map(c => '`' + c.code + '` ' + redactString(String(c.detail || ''))).join('；'));
+  }
+  if (r.security_invariants && r.security_invariants.length) {
+    L.push('- 安全不变量命中：' + r.security_invariants.map(x => '`' + x.code + '@' + x.file + '`').join(', '));
+  }
+  if (r.behavior_side_effects && r.behavior_side_effects.length) {
+    L.push('- 行为副作用信号（REVIEW 级）：' + r.behavior_side_effects.slice(0, 8).map(x => '`' + x.code + '@' + x.file + '`').join(', '));
+  }
+  if (r.anti_evasion && r.anti_evasion.length) {
+    L.push('- 反规避信号：' + r.anti_evasion.map(x => '`' + x.code + '@' + x.file + '`').join(', '));
+  }
+  if (review && r.human_review) {
+    L.push('');
+    L.push('### 需人工评审');
+    for (const t of r.human_review.triggers || []) L.push('- [' + t.category + '] ' + redactString(String(t.detail || '')));
+    L.push('- 审批：在仓库环境运行 `patchgate review approve --ledger <台账> --run-id ' + (r.run_id || '<run_id>') + ' --reason "..."`（或 reject）');
+  }
   L.push('');
   L.push('_PatchGate 只证明策略定义的检查范围内通过；合并前仍需人审 diff。完整报告见 CI artifact。_');
   return L.join('\n') + '\n';
@@ -86,7 +105,8 @@ function main() {
   }
   if (a.json) process.stdout.write(JSON.stringify({ status: report ? report.verdict : 'FAIL', reason_code: report ? report.reason_code : 3, comment: md }, null, 2) + '\n');
   else process.stdout.write(md);
-  process.exit(report && report.verdict === 'PASS' ? 0 : 3);
+  // exit 0=PASS；exit 9=REVIEW（机械检查通过、需人工评审，CI 层面不判失败）；其余按失败处理
+  process.exit(report && (report.verdict === 'PASS' || report.verdict === 'REVIEW') ? 0 : 3);
 }
 
 if (require.main === module) main();

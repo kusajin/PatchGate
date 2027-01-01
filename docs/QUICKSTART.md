@@ -144,8 +144,33 @@ node bin/patchgate run --repo <目标仓库> --patch fix.diff --findings out/fin
 | 4 | 测试失败 | 看 `report.json` 的 `tests.output_tail` |
 | 5 | 无效目标 | 目标补丁前不存在/不阻断，核对 target |
 | 6 | 补丁应用失败 | 检查 diff 与 base 是否匹配 |
-| 7 | 策略违规 | 看 `violations`（禁改路径/测试作弊等） |
+| 7 | 策略违规 | 看 `violations`（禁改路径/测试作弊/安全不变量/契约变更等） |
 | 8 | 回滚失败 | 检查隔离 worktree 状态 |
+| 9 | REVIEW（需人工评审） | 机械检查已通过；按 `human_review.triggers` 人审后 `patchgate review approve/reject <台账> --run-id <id>` 留痕 |
+
+**人工评审开关（`human_review`）：**
+
+```yaml
+human_review:
+  mode: auto          # auto=全自动（默认）；required=机械通过后必人审（exit 9）；on_risk=命中风险清单才人审
+  risk_checks:        # on_risk 时触发人审的信号类别（默认全开）
+    - CONTRACT_CHANGED        # 公共 API/路由/DTO/枚举签名变更（CI-05）
+    - BEHAVIOR_SIDE_EFFECT    # 事务/锁/线程池/超时/缓存键/序列化变更（CI-12）
+    - EVASION_SUSPECTED       # 疑似规避扫描：字符串拆分/压制注解/换规则复扫命中（CI-11）
+    - SECURITY_INVARIANT_REVIEW  # 安全不变量 advisory 命中（CI-10）
+    - RED_GREEN_COMPILE       # 红→绿回放遇编译失败（CI-08 口径收紧）
+    - ARTIFACT_ANOMALY        # 超大文件等产物异常（CI-14）
+```
+
+审批留痕：`patchgate review approve|reject <ledger.jsonl> --run-id <id> --reason "..." --reviewer 名字`，写入与运行记录同一哈希链（支持 HMAC/Ed25519 签名）；`ledger list` 显示 `review=approve/reject/pending`；`ledger stats` 观测口径不受人审记录影响。
+
+**防乱改新增检查（默认启用，见 PRD §20）：**
+- `invariants`（CI-10，默认 enforce）：删除 `@PreAuthorize/@Secured` 等鉴权注解、`@CrossOrigin("*")`、`csrf().disable()`、新增空 catch、MD5/SHA-1/DES 降级、`@SuppressWarnings` 压制安全告警 → `SECURITY_INVARIANT_WEAKENED` exit 7；`mode: advisory` 只记录并进人审风险清单。
+- `anti_evasion`（CI-11，默认 advisory）：换规则集独立复扫 + 字符串拆分/压制注解启发式 → 命中进人审清单；`mode: enforce` 直接 exit 7。
+- `contract_check`（CI-05，默认 enforce，仅补丁含 .java）：public 方法删除/签名变更、类删除、继承变化、字段删除/类型变更 → `CONTRACT_*` exit 7。
+- `artifact`（CI-14）：`forbid_symlink: true`（默认）时补丁含 symlink → exit 7；`max_file_bytes` 超限 → 进人审清单。
+- `scope.default_deny: true`：未配置 `allowed_paths` 时所有改动按越界处理（CI-02 严格模式）。
+- `thresholds.max_hunks`：hunk 数上限（CI-03）。
 
 ---
 

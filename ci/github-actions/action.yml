@@ -123,8 +123,16 @@ runs:
         # 最终 fail-closed 由下面独立步骤按 exit.txt 强制执行。
         node "$PG_SUMMARY" --report "$PG_OUT/report.json" --out "$PG_OUT/pr-comment.md" >/dev/null || true
         CODE=$(cat "$PG_OUT/exit.txt" 2>/dev/null || echo 3)
-        STATE=success; [ "$CODE" = "0" ] || STATE=failure
-        gh api "repos/$PG_REPO_FULL/statuses/$PG_SHA" -f state="$STATE" -f context="PatchGate/verify" -f description="PatchGate $STATE (exit $CODE)" -f target_url="$PG_RUN_URL" >/dev/null || true
+        # exit 9 = REVIEW：机械检查通过、需人工评审放行。commit status 用 success + 描述标注 REVIEW，
+        # 最终步骤以 exit 0 放行 CI；合并前由人通过 `patchgate review approve/reject` 在台账留痕。
+        if [ "$CODE" = "9" ]; then
+          STATE=success; DESC="PatchGate REVIEW - human approval required (exit 9)"
+        elif [ "$CODE" = "0" ]; then
+          STATE=success; DESC="PatchGate PASS (exit 0)"
+        else
+          STATE=failure; DESC="PatchGate $STATE (exit $CODE)"
+        fi
+        gh api "repos/$PG_REPO_FULL/statuses/$PG_SHA" -f state="$STATE" -f context="PatchGate/verify" -f description="$DESC" -f target_url="$PG_RUN_URL" >/dev/null || true
         gh pr comment "$PG_PR" --body-file "$PG_OUT/pr-comment.md" >/dev/null || true
 
     - name: Enforce gate result (fail-closed)
@@ -134,4 +142,9 @@ runs:
       run: |
         CODE=$(cat "$PG_OUT/exit.txt" 2>/dev/null || echo 3)
         echo "PatchGate final exit=$CODE"
+        # REVIEW(9)：机械检查已通过，CI 放行、人审留痕后合并；其余非 0 按 fail-closed 处理
+        if [ "$CODE" = "9" ]; then
+          echo "::warning::PatchGate verdict=REVIEW：需人工评审后合并（patchgate review approve/reject）"
+          exit 0
+        fi
         exit "$CODE"

@@ -6,7 +6,8 @@ const crypto = require('crypto');
 
 const { loadPolicy, resolvePolicyPath } = require('./policy');
 const { resolvePackDir, loadPack, mergePackIntoPolicy } = require('./pack');
-const { parseUnifiedDiff, changedFiles, filterDiff, checkDiff } = require('./diff');
+const { parseUnifiedDiff, changedFiles, filterDiff, checkDiff, scanEvasionSignals } = require('./diff');
+const { diffContract } = require('./contract');
 const targetsMod = require('./targets');
 const gitMod = require('./git');
 const { runGalamothScan } = require('./scanner');
@@ -16,11 +17,13 @@ const { selectTests } = require('./test-selection');
 const { runMutationTesting } = require('./mutation');
 const { appendLedger } = require('./ledger');
 const { isTestFile, norm, matches: globMatches } = require('./glob');
+const { DEFAULT_RISK_CHECKS } = require('./policy');
 const reportMod = require('./report');
 
 const EX = {
   PASS: 0, TARGET_STILL_PRESENT: 1, ENV_UNAVAILABLE: 2, INVALID_INPUT: 3,
   TEST_FAILED: 4, INVALID_TARGET: 5, PATCH_FAILED: 6, POLICY_VIOLATION: 7, ROLLBACK_FAILED: 8,
+  REVIEW_REQUIRED: 9,
 };
 const PRIORITY = [
   EX.INVALID_INPUT, EX.INVALID_TARGET, EX.PATCH_FAILED, EX.POLICY_VIOLATION,
@@ -138,6 +141,9 @@ function runGate(opts = {}) {
     tests: { cmd: null, verdict: 'SKIPPED' }, test_selection: null, policy_checks: { violations: [] },
     suppressed: [], builtin_advisory: false, target_mode: 'resolve',
     change_integrity: null, stages: [], failures: [],
+    security_invariants: [], behavior_side_effects: [], evasion_signals: [], anti_evasion: [],
+    contract_changes: [], artifact_anomalies: [], risk_triggers: [],
+    human_review: { mode: 'auto', required: false, triggers: [] },
   };
   const failures = state.failures;
   const events = [];
@@ -147,6 +153,10 @@ function runGate(opts = {}) {
     if (typeof opts.onEvent === 'function') { try { opts.onEvent(ev); } catch (e) { /* ignore */ } }
   };
   const fail = (code, reason, extra) => { failures.push(Object.assign({ code, reason }, extra || {})); };
+  // 人审风险清单：REVIEW 级信号（默认不 FAIL），由 human_review 开关消费（auto 忽略 / on_risk 或 required 触发 exit 9）
+  const addRiskTriggers = (category, items) => {
+    for (const it of (Array.isArray(items) ? items : [items])) state.risk_triggers.push({ category, detail: String(it) });
+  };
   const worktrees = [];
   let finalized = false;
   let ledgerPath = null;
@@ -172,7 +182,27 @@ function runGate(opts = {}) {
       return { code, reason, rollback: code === EX.PASS ? 'not-needed' : (cleanupOk ? 'discarded-isolated-worktree' : 'rollback-failed') };
     };
     let v = computeVerdict();
-    state.verdict = v.code === EX.PASS ? 'PASS' : 'FAIL';
+    // L6 人审开关：机械检查全部通过（且未被 enforce 规则拒绝）时，按 human_review.mode 决定是否需要人工评审
+    if (v.code === EX.PASS) {
+      const hrMode = state.human_review.mode || 'auto';
+      let triggers = [];
+      if (hrMode === 'required') {
+        triggers = [{ category: 'HUMAN_REVIEW_REQUIRED', detail: 'human_review.mode=required：机械检查通过，等待人工评审放行' }];
+      } else if (hrMode === 'on_risk') {
+        const allowed = state.human_review.risk_checks || DEFAULT_RISK_CHECKS;
+        triggers = state.risk_triggers.filter(t => allowed.includes(t.category));
+      }
+      if (triggers.length) {
+        state.human_review.required = true;
+        state.human_review.triggers = triggers;
+        v = {
+          code: EX.REVIEW_REQUIRED,
+          reason: 'REVIEW：机械检查通过，需人工评审后放行（' + [...new Set(triggers.map(t => t.category))].join(', ') + '）',
+          rollback: 'not-needed',
+        };
+      }
+    }
+    state.verdict = v.code === EX.PASS ? 'PASS' : (v.code === EX.REVIEW_REQUIRED ? 'REVIEW' : 'FAIL');
     state.reason_code = v.code; state.reason = v.reason; state.rollback = v.rollback;
     state.ledger_path = ledgerPath;
     state.policy_checks = { violations: failures.filter(f => f.code === EX.POLICY_VIOLATION).map(f => ({ code: f.check || 'POLICY_VIOLATION', msg: f.reason })) };
@@ -187,7 +217,7 @@ function runGate(opts = {}) {
         state.verdict = 'FAIL'; state.reason_code = v.code; state.reason = v.reason; state.rollback = v.rollback;
       }
     }
-    emit('verdict', v.code === EX.PASS ? 'ok' : 'fail', 'exit ' + v.code + ' — ' + v.reason);
+    emit('verdict', v.code === EX.PASS ? 'ok' : (v.code === EX.REVIEW_REQUIRED ? 'warn' : 'fail'), 'exit ' + v.code + ' — ' + v.reason);
     emit('report', 'ok', opts.report ? 'written to ' + path.resolve(opts.report) : 'not written (no --report)');
     if (ledgerPath) emit('ledger', ledgerOk ? 'ok' : 'fail', ledgerOk ? ledgerPath : '写台账失败: ' + ledgerErr);
     // 重建报告以包含 ledger 阶段事件，再落盘，保证 stdout JSON 与 report.json 一致
@@ -226,6 +256,10 @@ function runGate(opts = {}) {
       // Ed25519 优先（PATCHGATE_LEDGER_PRIVKEY，PEM 内容或路径）；否则退回 HMAC 对称签名
       ledgerPrivateKey = opts.ledgerPrivateKey || process.env.PATCHGATE_LEDGER_PRIVKEY || null;
       ledgerKey = ledgerPrivateKey ? null : (opts.ledgerKey || process.env[signKeyEnv] || null);
+      // L6 人审开关（PRD §20.2）：auto=全自动；required=机械通过后仍需人审；on_risk=命中风险清单才需人审
+      const hr = policy.human_review || {};
+      state.human_review.mode = hr.mode || 'auto';
+      state.human_review.risk_checks = Array.isArray(hr.risk_checks) && hr.risk_checks.length ? hr.risk_checks : DEFAULT_RISK_CHECKS;
     } catch (e) { fail(EX.INVALID_INPUT, '加载 policy 失败: ' + e.message); return finalize(); }
 
     if (policy.pack) {
@@ -261,8 +295,16 @@ function runGate(opts = {}) {
       tests_deleted: diffCheck.testsDeleted, tests_modified: diffCheck.testsModified,
       assertions_weakened: diffCheck.assertionsWeakened, binary_files: diffCheck.binaryFiles,
       added_lines: diffCheck.addedLines, removed_lines: diffCheck.removedLines,
-      changed_lines: diffCheck.changedLines, noise_ratio: diffCheck.noiseRatio,
+      changed_lines: diffCheck.changedLines, noise_ratio: diffCheck.noiseRatio, hunks: diffCheck.hunks,
     };
+    state.security_invariants = diffCheck.securityInvariants || [];
+    state.behavior_side_effects = diffCheck.behaviorSideEffects || [];
+    state.evasion_signals = diffCheck.evasionSignals || [];
+    // REVIEW 级信号 → 人审风险清单（是否触发 exit 9 由 human_review.mode 决定）
+    if (policy.invariants && policy.invariants.mode === 'advisory') {
+      addRiskTriggers('SECURITY_INVARIANT_REVIEW', state.security_invariants.map(x => x.code + '@' + x.file));
+    }
+    addRiskTriggers('BEHAVIOR_SIDE_EFFECT', state.behavior_side_effects.map(x => x.code + '@' + x.file + (x.line ? ': ' + x.line : '')));
     const testCmdViolations = checkTestCmd(policy.tests.cmd, policy);
     emit('preflight', 'ok', 'base=' + baseCommit.slice(0, 10) + ' files=' + files.length);
 
@@ -337,6 +379,55 @@ function runGate(opts = {}) {
     emit('policy_check', diffCheck.violations.length || testCmdViolations.length ? 'fail' : 'ok',
       'violations=' + (diffCheck.violations.length + testCmdViolations.length));
 
+    // ---------- contract_check（CI-05 公共契约变更，PRD §20.3） ----------
+    // 仅补丁涉及 .java 时执行（契约提取仅支持 Java；其它语言仓库零开销跳过）。
+    // 注意：wt 在 apply_patch 后已被提交为候选提交，所以"改前"必须另建一个 base worktree 临时对比。
+    const cc = policy.contract_check || {};
+    if (cc.enabled !== false && files.some(f => String(f).endsWith('.java'))) {
+      emit('contract_check', 'start', 'base 与候选提交的公共签名对比（Java）');
+      let wtC = null;
+      try {
+        wtC = gitMod.createWorktree(repoRoot, baseCommit); worktrees.push(wtC);
+        const cd = diffContract(wtC, effRoot);
+        state.contract_changes = cd.changes || [];
+        if (cd.skipped) {
+          emit('contract_check', 'ok', 'skipped=' + cd.skipped);
+        } else if (cd.violations.length) {
+          if ((cc.mode || 'enforce') === 'enforce') {
+            for (const v of cd.violations) fail(EX.POLICY_VIOLATION, '公共契约变更: ' + v.msg, { check: v.code });
+            emit('contract_check', 'fail', 'changes=' + cd.changes.length);
+          } else {
+            addRiskTriggers('CONTRACT_CHANGED', cd.changes.map(c => c.code + ': ' + c.detail));
+            emit('contract_check', 'warn', 'advisory changes=' + cd.changes.length);
+          }
+        } else emit('contract_check', 'ok', 'no contract change');
+      } catch (e) { emit('contract_check', 'warn', '契约对比异常: ' + e.message); }
+      finally { if (wtC) { gitMod.removeWorktree(repoRoot, wtC); const wi = worktrees.indexOf(wtC); if (wi >= 0) worktrees.splice(wi, 1); } }
+    }
+
+    // ---------- artifact_check（CI-14 symlink / 超大文件） ----------
+    {
+      const art = policy.artifact || {};
+      const anomalies = [];
+      for (const f of files) {
+        const p = path.join(effRoot, subdir ? norm(f).startsWith(subdir + '/') ? norm(f).slice(subdir.length + 1) : norm(f) : norm(f));
+        let st = null;
+        try { st = fs.lstatSync(p); } catch (e) { continue; }
+        if (st.isSymbolicLink()) anomalies.push({ code: 'SYMLINK_FILE', file: f });
+        const maxBytes = (art.max_file_bytes != null ? art.max_file_bytes : (policy.thresholds && policy.thresholds.max_file_bytes)) || null;
+        if (maxBytes != null && st.isFile() && st.size > maxBytes) anomalies.push({ code: 'OVERSIZED_FILE', file: f, size: st.size, limit: maxBytes });
+      }
+      state.artifact_anomalies = anomalies;
+      if (anomalies.length) {
+        const sym = anomalies.filter(a => a.code === 'SYMLINK_FILE');
+        if (sym.length && art.forbid_symlink !== false) {
+          fail(EX.POLICY_VIOLATION, '补丁包含 symlink 文件: ' + sym.map(a => a.file).join(', '), { check: 'SYMLINK_FILE' });
+        }
+        const overs = anomalies.filter(a => a.code === 'OVERSIZED_FILE');
+        if (overs.length) addRiskTriggers('ARTIFACT_ANOMALY', overs.map(a => a.code + ': ' + a.file + ' (' + a.size + 'B)'));
+      }
+    }
+
     // ---------- post_scan ----------
     emit('post_scan', 'start', '内置扫描器（补丁后）');
     let post;
@@ -376,6 +467,41 @@ function runGate(opts = {}) {
       fail(EX.POLICY_VIOLATION, '新增 High finding ' + newHighOnly + ' 条（阈值 ' + th.max_new_high + '）', { check: 'NEW_HIGH' });
     }
     emit('post_scan', 'ok', 'blocking=' + state.scans.after.blocking + ' targetStill=' + targetStill + ' newHigh=' + newHigh.length);
+
+    // ---------- anti_evasion（CI-11 反规避：目标规则消失但等价模式可能仍在） ----------
+    const ae = policy.anti_evasion || {};
+    if (ae.enabled !== false) {
+      emit('anti_evasion', 'start', '独立复扫 + 文本层规避信号');
+      const aeHits = [];
+      // 1) 文本层启发式（字符串拆分/压制注解）；resolve 模式仅看目标 finding 所在文件，diff 模式看全部
+      const targetFiles = new Set();
+      for (const t of state.targets) for (const f of (pre.findings || [])) if (targetsMod.matchTarget(t, f)) targetFiles.add(norm(f.file));
+      const scopeFiles = targetFiles.size ? targetFiles : null;
+      for (const sig of scanEvasionSignals(parsed)) {
+        if (!scopeFiles || scopeFiles.has(norm(sig.file))) aeHits.push({ source: 'text', code: sig.code, file: sig.file, line: sig.line });
+      }
+      // 2) 换规则集独立复扫（noEnhance 关闭启发式增强，相当于第二套规则）；仅 resolve 模式有目标时做
+      if (state.targets.length) {
+        try {
+          const rescan = runGalamothScan(effRoot, { noEnhance: true });
+          const postKeys = new Set((post.findings || []).filter(f => f.blocking).map(f => f.ruleId + '@' + norm(f.file)));
+          for (const f of (rescan.findings || [])) {
+            const k = f.ruleId + '@' + norm(f.file);
+            if (f.blocking && !postKeys.has(k) && [...targetFiles].some(tf => norm(f.file).includes(tf) || tf.includes(norm(f.file)))) {
+              aeHits.push({ source: 'rescan', code: 'EVASION_RESCAN', file: f.file, line: f.line, ruleId: f.ruleId });
+            }
+          }
+        } catch (e) { emit('anti_evasion', 'warn', '复扫异常: ' + e.message); }
+      }
+      state.anti_evasion = aeHits;
+      if (aeHits.length) {
+        const msg = '疑似规避扫描: ' + aeHits.map(h => h.code + '@' + h.file).join(', ');
+        if ((ae.mode || 'advisory') === 'enforce') fail(EX.POLICY_VIOLATION, msg, { check: 'EVASION_SUSPECTED' });
+        else addRiskTriggers('EVASION_SUSPECTED', aeHits.map(h => h.code + '@' + h.file + (h.ruleId ? ' (' + h.ruleId + ')' : '')));
+        emit('anti_evasion', (ae.mode || 'advisory') === 'enforce' ? 'fail' : 'warn', 'hits=' + aeHits.length);
+      } else emit('anti_evasion', 'ok', 'no evasion signal');
+    }
+
 
     // ---------- tests ----------
     const tState = { cmd: policy.tests.cmd || null, commands: [], verdict: 'SKIPPED', exit_code: null, summary: null, output_tail: null, red_green_required: !!policy.tests.red_green_required, red_green_verified: false };
@@ -442,6 +568,16 @@ function runGate(opts = {}) {
                 } else if (red.verdict === 'PASS') {
                   fail(EX.POLICY_VIOLATION, '红→绿校验失败：选测命令（' + c.rule + '）在旧代码上已通过（未证明能捕获漏洞）', { check: 'RED_GREEN_NOT_RED' });
                   redOk = false; break;
+                } else {
+                  // CI-08 口径收紧（PRD：编译失败默认不算有效红）：编译失败的"红"证明不了测试能捕获缺陷
+                  const redOut = String(red.outputTail || '');
+                  const compileFail = /COMPILATION ERROR|BUILD FAILURE|cannot find symbol|does not exist|error:|错误/i.test(redOut) && !/Tests run|FAIL|AssertionError/i.test(redOut);
+                  if (compileFail) {
+                    const msg = '红→绿回放：旧代码上编译失败（' + c.rule + '），不能作为有效红证据';
+                    if (((policy.human_review || {}).mode) !== 'auto') { addRiskTriggers('RED_GREEN_COMPILE', c.rule + ': 编译失败当作红（' + redOut.slice(0, 120).replace(/\n/g, ' ') + '）'); }
+                    else { fail(EX.POLICY_VIOLATION, msg + '；配置 human_review.mode=on_risk/required 可转人审', { check: 'RED_GREEN_COMPILE' }); }
+                    redOk = false; break;
+                  }
                 }
               }
               if (redOk) tState.red_green_verified = true;

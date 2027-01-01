@@ -614,6 +614,19 @@ patchgate ledger list --target "sqli-concat@UserDao.java"
 
 > 现状说明：原 PRD 只有 FR-04 防假绿（@Disabled/删测试/弱断言/禁改路径）和 FR-11 人审的雏形；本节把"乱改"判定系统化：**防乱改 = 作用域/契约/测试完整性/安全不变量/反规避/人审 六层**。防假绿只覆盖"测试层"，不覆盖"越界改动/行为契约/安全控制弱化/规避扫描器"。
 
+### 20.0 标准声明与业界映射（重要）
+
+> **L1–L6 是本 PRD 自定义的内部检查分层，不是业界标准。** 业界不存在统一的「代码审核 L1–L5」分级；真实的分级体系是：OWASP ASVS 5.0（L1–L3 验证要求）、OWASP SAMM（0–3 级 + 《SAMM Guidance for AI-Assisted Development》）、OWASP DSOVS（0–3 四级）、SLSA Build L0–L3（制品溯源）、CMMI ML 0–5（组织过程能力，与单次补丁审核无关）。对外沟通达标水平时请使用上述标准的语言，勿宣称"达到 L5"。
+
+| 内部层 | 映射（供对外表述） |
+| --- | --- |
+| L1 作用域 / L2 变更形态 | DSOVS `CODE-001/004`、SAMM Verification→Security Testing (V-ST-A) |
+| L4 测试完整性（防假绿/红→绿/变异测试） | SAMM V-RT-A（Control Verification）、DSOVS `TEST-001/005` |
+| L5 安全不变量（CI-10） | ASVS 5.0 V2/V6/V8/V11 相关要求、SAMM V-RT-A |
+| L5 反规避（CI-11） | SAMM V-RT-B（Misuse/Abuse Testing）与「AI 产出须由独立确定性门禁验证」原则 |
+| 台账哈希链 + Ed25519 签名 | SLSA Build L2/L3 provenance 思路、DSOVS `REL-001` Artifact Signing |
+| L6 人审开关与审批留痕 | DSOVS `CODE-003` Manual Secure Code Review、SAMM《AI 辅助开发指引》Level 3（每次扩大 AI 自主范围前先验证证据） |
+
 ### 20.1 "乱改"的威胁模型（10 类）
 
 | # | 类别 | 典型表现 | 例子 |

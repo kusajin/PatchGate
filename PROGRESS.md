@@ -38,8 +38,16 @@ PatchGate 是模型无关的 **AI 改码独立验收门**：对任意 AI 补丁�
 | 多模型交叉验证（`cross` + `policy.models`） | ✅ 工具就绪 | 多 fixer 同门禁 + 独立 verifier 只可否决、fail-closed + 共识置信度；口径见 `docs/多模型交叉验证.md`，真实模型数据待采集 |
 | MCP / agent-native 分发入口 | ✅ 工具就绪 | 零依赖 stdio JSON-RPC 2.0（`npm run mcp`），6 个工具供代理改码前取 brief、改码后独立自检、失败取诊断；见 `docs/MCP-接入.md` |
 | 变异测试反假测试（`tests.mutation`） | ✅ 工具就绪 | 跨语言轻量变异，仅变异补丁新增非测试行，输出 test effectiveness score，enforce/advisory；见 `docs/变异测试.md` |
+| CI-10 安全不变量（`invariants` 默认 enforce） | ✅ 完成 | 删鉴权注解/CORS 通配/CSRF 关闭/空 catch/加密降级/压制注解 → `SECURITY_INVARIANT_WEAKENED` exit 7；advisory 进人审清单（ADR-021） |
+| CI-11 反规避（`anti_evasion` 默认 advisory） | ✅ 完成 | 换规则集独立复扫 + 字符串拆分/压制注解启发式 → `EVASION_SUSPECTED`；enforce 可升级 exit 7 |
+| CI-05 公共契约变更（`contract_check` 默认 enforce） | ✅ 完成 | 临时 base worktree 与候选提交签名 diff（复用 `apisig.js`）：类删除/继承变化/方法删除与签名变更/字段变更 → `CONTRACT_*` exit 7 |
+| CI-12 行为副作用 / CI-14 产物异常 | ✅ 完成（REVIEW 级） | 事务/锁/线程池/超时/缓存键/序列化信号 + symlink（exit 7）/超大文件（人审清单） |
+| CI-02/03 细节（default_deny / max_hunks） | ✅ 完成 | `scope.default_deny` 未配 allowed_paths 全量越界；`thresholds.max_hunks` |
+| L6 人工评审开关（`human_review`） | ✅ 完成 | `auto|required|on_risk`；命中 → **exit 9 REVIEW**；CI 对 exit 9 放行并标注；`patchgate review approve/reject` 哈希链留痕（挂空审批 fail-closed） |
+| CI-08 口径收紧 | ✅ 完成 | 红→绿回放旧代码编译失败不算有效红（人审模式转清单，auto fail-closed `RED_GREEN_COMPILE`） |
+| CI-13 覆盖度（JaCoCo） | ⏸ 暂缓 | 依赖 Java 构建产物解析，待真实目标仓数据后再实现（ADR-021） |
 
-**测试基线**：`test/patchgate.test.js` 174/0、`test/enh.test.js` 45/0；`npm test`（全量）通过（run 124/0、sqlrw 16/0、builtin 8/0、dispose-ext 3/0、ratch3 7/0、ci 14/0、regress 24/0）。
+**测试基线**：`test/patchgate.test.js` 204/0、`test/enh.test.js` 45/0；`npm test`（全量）通过（run 124/0、sqlrw 16/0、builtin 8/0、dispose-ext 3/0、ratch3 7/0、ci 14/0、regress 24/0）。
 
 ## 真实远端验证记录（`kusajin/CFD`）
 

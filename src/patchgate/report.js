@@ -36,6 +36,14 @@ function buildReport(s) {
     builtin_advisory: !!s.builtin_advisory,
     suppressed: s.suppressed || [],
     change_integrity: s.change_integrity || null,
+    security_invariants: s.security_invariants || [],
+    behavior_side_effects: s.behavior_side_effects || [],
+    evasion_signals: s.evasion_signals || [],
+    anti_evasion: s.anti_evasion || [],
+    contract_changes: s.contract_changes || [],
+    artifact_anomalies: s.artifact_anomalies || [],
+    risk_triggers: s.risk_triggers || [],
+    human_review: s.human_review || { mode: 'auto', required: false, triggers: [] },
     verdict: s.verdict || 'FAIL',
     reason_code: s.reason_code == null ? 3 : s.reason_code,
     reason: s.reason || '',
@@ -50,7 +58,7 @@ function renderMarkdown(r) {
   const L = [];
   L.push('# PatchGate 验收报告 — ' + (r.repo || '(未指定仓库)'));
   L.push('');
-  L.push('> **' + (r.verdict === 'PASS' ? '✅ PASS' : '❌ FAIL') + '** — ' + (r.reason || '') + '（exit ' + r.reason_code + '）');
+  L.push('> **' + (r.verdict === 'PASS' ? '✅ PASS' : (r.verdict === 'REVIEW' ? '⚠️ REVIEW（需人工评审）' : '❌ FAIL')) + '** — ' + (r.reason || '') + '（exit ' + r.reason_code + '）');
   L.push('');
   L.push('| 项 | 值 |');
   L.push('| --- | --- |');
@@ -123,7 +131,29 @@ function renderMarkdown(r) {
     const removed = ci.removed_lines != null ? ci.removed_lines : ci.removedLines;
     const noise = ci.noise_ratio != null ? ci.noise_ratio : ci.noiseRatio;
     L.push('- 变更文件：' + (ci.files || []).join(', '));
-    L.push('- 改动行数：+' + added + ' / -' + removed + '，噪声占比=' + Math.round((noise || 0) * 100) + '%');
+    L.push('- 改动行数：+' + added + ' / -' + removed + '，噪声占比=' + Math.round((noise || 0) * 100) + '%' + (ci.hunks != null ? '，hunks=' + ci.hunks : ''));
+  }
+  // L3/L5 新增检查的可见性：即使为空也给出明确"未命中"，避免静默
+  if (r.security_invariants && r.security_invariants.length) {
+    L.push('- 安全不变量命中（' + r.security_invariants.length + '）：' + r.security_invariants.map(x => x.code + '@' + x.file).join(', '));
+  }
+  if (r.contract_changes && r.contract_changes.length) {
+    L.push('- 公共契约变更（' + r.contract_changes.length + '）：');
+    for (const c of r.contract_changes.slice(0, 20)) L.push('  - ' + c.code + '：' + c.detail);
+  }
+  if (r.behavior_side_effects && r.behavior_side_effects.length) {
+    L.push('- 行为副作用信号（REVIEW 级，' + r.behavior_side_effects.length + '）：' + r.behavior_side_effects.slice(0, 10).map(x => x.code + '@' + x.file).join(', ') + (r.behavior_side_effects.length > 10 ? ' …' : ''));
+  }
+  if (r.anti_evasion && r.anti_evasion.length) {
+    L.push('- 反规避信号（' + r.anti_evasion.length + '）：' + r.anti_evasion.map(x => x.code + '@' + x.file).join(', '));
+  }
+  if (r.artifact_anomalies && r.artifact_anomalies.length) {
+    L.push('- 产物异常：' + r.artifact_anomalies.map(x => x.code + '@' + x.file).join(', '));
+  }
+  if (r.human_review && (r.human_review.required || (r.human_review.mode || 'auto') !== 'auto')) {
+    L.push('- 人工评审：mode=' + r.human_review.mode + '，required=' + !!r.human_review.required);
+    for (const t of r.human_review.triggers || []) L.push('  - [' + t.category + '] ' + t.detail);
+    if (r.verdict === 'REVIEW') L.push('  - 审批：`patchgate review approve --ledger <台账> --run-id ' + (r.run_id || '<run_id>') + '`（或 reject）');
   }
   L.push('');
 
