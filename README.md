@@ -282,6 +282,7 @@ Java/Maven 多模块仓（38 模块）以「独立发布物」方式接入（ADR
 4. **auto 选测参数**（Maven 多模块实测教训）：`cmd_template` 必须带 `-am`（fresh 环境缺同仓 SNAPSHOT）与 `-Dsurefire.failIfNoSpecifiedTests=false`；大特性分支 `max_cmds` 建议从 8 起步按实测调（本次 43 条）。
 5. **L6 人审实测**：机械检查全过 + 线程池副作用信号 → exit 9 REVIEW → `patchgate review approve` → 哈希链台账 `verify` 通过。
 6. **台账持久化（单一连续哈希链）**：把台账写进专门分支（如 `patchgate-ledger`）的 `ledger.jsonl`——workflow 先 `checkout` 该分支到子目录，composite action 传 `ledger: .patchgate-ledger/ledger.jsonl`（gate 读文件尾记录续链 seq/prev_sha256），运行后 bot 提交推送回分支（含 rebase 重试）；`permissions` 需 `contents: write`。`ledger verify/observe` 对单链台账直接可用；人工审批也在该分支台账上 `review approve` 后推送，进同一链。
+7. **版本固定与台账签名**：`uses:` 固定到 release tag（如 `@v0.1.1`），上游 main 变动不直接影响门禁，升级走显式 PR。台账 Ed25519 签名：`patchgate ledger keygen --out <dir>` 生成密钥 → 私钥入仓库 secret `PATCHGATE_LEDGER_PRIVKEY`（PEM 内容，workflow gate 步骤 `env` 透传，gate 自动给新记录签名）→ 公钥随台账分支提交 → `ledger verify ledger.jsonl --public-key <pub> --require-signatures`。历史未签记录可补签（`sig` 只覆盖 `record_sha256`，不在哈希体内，补签不破坏链）。
 
 ## 下一步
 
