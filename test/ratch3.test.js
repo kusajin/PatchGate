@@ -54,39 +54,44 @@ function build(tag, baseBody, workBody, opts = {}) {
 const dec = (actor, decision, key) => ({ entries: [{ actor, decision, key, at: new Date().toISOString() }] });
 const writeDec = (d, store) => fs.writeFileSync(path.join(d, '.galamoth', 'decisions.json'), JSON.stringify(store, null, 2));
 const cnt = (b) => Object.keys(b.entries).length;
+// 到期锚点一律相对当前时间动态取值，避免日期轮转（如跨入 2027-01-01）后「未过期」前提失效：
+// FUT  = 未过期锚点（+30 天），替代写死的 2027-03-28
+// FUT2 = 未过期但早于 --reset-expiry（now+~90 天）的旧锚点（+2 天），供 E2E-4 断言「推后」
+const FUT = new Date(Date.now() + 30 * 86400000).toISOString();
+const FUT2 = new Date(Date.now() + 2 * 86400000).toISOString();
 
 // E2E-1：PR 顺手修掉 2 条老债（3→1），纯 Shrink → 放行
 t('E2E-1 PR修老债纯Shrink→放行', () => {
-  const { d, cur } = build('e1', SEL.repeat(3), SEL, { baseExpiry: '2027-03-28T08:00:00Z' });
+  const { d, cur } = build('e1', SEL.repeat(3), SEL, { baseExpiry: FUT });
   const r = checkWithPrune(d, 'mainline', dec('dev', 'baseline_prune', '*'));
   return (r.ok === true) || 'got ' + JSON.stringify({ ok: r.ok, shrunk: r.shrunk, fp: cnt(cur) });
 });
 // E2E-2：到期锚点未被 --write 刷新（未过期时沿用）
 t('E2E-2 到期锚点未被--write刷新', () => {
-  const { d } = build('e2', SEL, SEL, { baseExpiry: '2027-03-28T08:00:00Z' });
+  const { d } = build('e2', SEL, SEL, { baseExpiry: FUT });
   const cur = JSON.parse(fs.readFileSync(path.join(d, '.galamoth', 'baseline.json'), 'utf8'));
-  return (cur.expires_at === '2027-03-28T08:00:00Z' || cur.expires_at_reused === true) || JSON.stringify([cur.expires_at, cur.expires_at_reused]);
+  return (cur.expires_at === FUT || cur.expires_at_reused === true) || JSON.stringify([cur.expires_at, cur.expires_at_reused]);
 });
 // E2E-3：PR 里冒出全新结构指纹、无审批 → 必须 exit30（ok=false）
 t('E2E-3 新增指纹无审批→exit30', () => {
-  const { d } = build('e3', SEL.repeat(3), SEL.repeat(2) + '    st.execute("delete from orders where k=" + u);\n', { baseExpiry: '2027-03-28T08:00:00Z' });
+  const { d } = build('e3', SEL.repeat(3), SEL.repeat(2) + '    st.execute("delete from orders where k=" + u);\n', { baseExpiry: FUT });
   const r = checkWithPrune(d, 'mainline', { entries: [] });
   const hasNew = Object.keys(loadBaseline(d).entries).some(k => k.includes('delete'));
   return (r.ok === false) || 'ok='+r.ok+' hasNew='+hasNew+' '+JSON.stringify(r.violations||r.skipped||r.reason||r).slice(0,220);
 });
 // E2E-3b：同样新增，但有 baseline_prune 决定 → 放行（合法收紧）
 t('E2E-3b决定→放行', () => {
-  const { d } = build('e3b', SEL.repeat(3), SEL.repeat(2) + '    st.execute("delete from orders where k=" + u);\n', { baseExpiry: '2027-03-28T08:00:00Z' });
+  const { d } = build('e3b', SEL.repeat(3), SEL.repeat(2) + '    st.execute("delete from orders where k=" + u);\n', { baseExpiry: FUT });
   const r = checkWithPrune(d, 'mainline', dec('dev', 'baseline_prune', '*'));
   return r.ok === true || 'got ' + JSON.stringify({ ok: r.ok, v: (r.violations || []).slice(0, 1) });
 });
-// E2E-4：内容纯 Shrink，但把到期锚点从 2027-01-01 推到更晚、旧锚点未过期、无审批 → 拒
+// E2E-4：内容纯 Shrink，但把到期锚点推后（旧锚点 FUT2 未过期、新锚点=--reset-expiry 更晚）、无审批 → 拒
 t('E2E-4 纯Shrink但到期推后未过期无审批→拒', () => {
-  const { d } = build('e4', SEL.repeat(3), SEL, { baseExpiry: '2027-01-01T00:00:00Z', resetExpiry: true });
+  const { d } = build('e4', SEL.repeat(3), SEL, { baseExpiry: FUT2, resetExpiry: true });
   const cur = JSON.parse(fs.readFileSync(path.join(d, '.galamoth', 'baseline.json'), 'utf8'));
   const r = checkWithPrune(d, 'mainline', { entries: [] });
   if (process.env.DBG) console.error('E4', d, 'mainExp', JSON.parse(execFileSync('git',['show','mainline:.galamoth/baseline.json'],{cwd:d,encoding:'utf8'})).expires_at, 'cur', cur.expires_at, 'curFp', Object.keys(loadBaseline(d).entries).length);
-  return (r.ok === false && cur.expires_at > '2027-01-01') ? true : 'got ok=' + r.ok + ' exp=' + cur.expires_at + ' ' + JSON.stringify((r.violations || r).slice ? (r.violations||[]).slice(0,1) : r).slice(0,150);
+  return (r.ok === false && cur.expires_at > FUT2) ? true : 'got ok=' + r.ok + ' exp=' + cur.expires_at + ' anchor=' + FUT2 + ' ' + JSON.stringify((r.violations || r).slice ? (r.violations||[]).slice(0,1) : r).slice(0,150);
 });
 // E2E-5：旧基线早已过期（2020）+ 纯 Shrink + 重新拍到期 → 合法复审放行
 t('E2E-5 旧基线已过期+Shrink→放行', () => {
@@ -96,7 +101,7 @@ t('E2E-5 旧基线已过期+Shrink→放行', () => {
 });
 // E2E-6：同表不同动词（select→delete）不得静默继承 legacy —— 回归 T-FPB-5 的根因
 t('E2E-6 同表select→delete不继承legacy', () => {
-  const { d } = build('e6', SEL.repeat(3), '    st.execute("delete from users where id=" + u);\n' + SEL.repeat(2), { baseExpiry: '2027-03-28T08:00:00Z', keepMainBaseline: true });
+  const { d } = build('e6', SEL.repeat(3), '    st.execute("delete from users where id=" + u);\n' + SEL.repeat(2), { baseExpiry: FUT, keepMainBaseline: true });
   const r = require('child_process').spawnSync(process.execPath, [BIN, 'scan', '--trust-repo', d], { cwd: d, encoding: 'utf8', timeout: 90000, env: { ...process.env, GALAMOTH_HOME: path.join(d, '.galamoth-home'), CI: '1' } });
   const out = String(r.stdout) + String(r.stderr);
   const delFp = Object.keys(loadBaseline(d).entries).filter(k => k.includes('delete'));
