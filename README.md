@@ -278,7 +278,7 @@ Java/Maven 多模块仓（38 模块）以「独立发布物」方式接入（ADR
 
 1. **子目录仓库路径契约**：`--repo <子目录>` 时补丁必须用**仓库根相对路径**（带 `backend/` 前缀）——gate 的 `git apply` 在整仓 worktree 根执行；路径给错会 fail-closed `PATCH_FAILED(7)`，不会假绿。
 2. **PR 触发补丁生成**：`git diff $(git merge-base origin/<base> HEAD) -- backend > patchgate.patch`，merge-base sha 同时传给 `base` 输入。
-3. **GITHUB_TOKEN 权限**：仓库默认 token 为 read-only 时，workflow 必须显式声明 `permissions: { pull-requests: write, issues: write }`，否则 PR 评论/commit status 静默失败。
+3. **GITHUB_TOKEN 权限**：仓库默认 token 为 read-only 时，workflow 必须显式声明 `permissions: { pull-requests: write, issues: write, statuses: write }`，否则 PR 评论 / commit status 静默失败（`gh api .../statuses` 缺 `statuses: write` 会 403，被 `|| true` 吞掉）。
 4. **auto 选测参数**（Maven 多模块实测教训）：`cmd_template` 必须带 `-am`（fresh 环境缺同仓 SNAPSHOT）与 `-Dsurefire.failIfNoSpecifiedTests=false`；大特性分支 `max_cmds` 建议从 8 起步按实测调（本次 43 条）。
 5. **L6 人审实测**：机械检查全过 + 线程池副作用信号 → exit 9 REVIEW → `patchgate review approve` → 哈希链台账 `verify` 通过。
 
