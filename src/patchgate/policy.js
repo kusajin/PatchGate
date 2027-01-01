@@ -17,6 +17,8 @@ const DEFAULT_POLICY = {
     detect_weakened_tests: true,
     red_green_required: false,
     forbid_modify_existing_tests: true,
+    // 修改已有测试文件的判定模式：enforce=硬阻断（默认，防 AI 改测试作弊）；advisory=不阻断，记入人审风险清单 TEST_MODIFIED（供合法重构走 REVIEW→approve）
+    test_modification: 'enforce',
     forbidden_test_cmd_flags: ['-DskipTests', '-Dmaven.test.skip', '-am'],
     selection: { mode: 'static' },
     mutation: { enabled: false, max_mutants: 8, min_score: 60, timeout_min: 3, mode: 'enforce' },
@@ -33,7 +35,7 @@ const DEFAULT_POLICY = {
   // L6 人审开关：auto=全自动（默认）；required=机械检查通过后仍需人审放行（exit 9）；on_risk=命中风险清单才要人审
   human_review: {
     mode: 'auto',
-    risk_checks: ['CONTRACT_CHANGED', 'BEHAVIOR_SIDE_EFFECT', 'EVASION_SUSPECTED', 'SECURITY_INVARIANT_REVIEW', 'RED_GREEN_COMPILE', 'ARTIFACT_ANOMALY'],
+    risk_checks: ['CONTRACT_CHANGED', 'BEHAVIOR_SIDE_EFFECT', 'EVASION_SUSPECTED', 'SECURITY_INVARIANT_REVIEW', 'RED_GREEN_COMPILE', 'ARTIFACT_ANOMALY', 'TEST_MODIFIED'],
   },
   rollback: { mode: 'auto' },
   ledger: { path: null, sign_key_env: 'PATCHGATE_LEDGER_KEY' },
@@ -77,7 +79,7 @@ const ALLOWED_KEYS = {
   root: ['version', 'pack', 'targets', 'scanners', 'tests', 'forbidden_paths', 'allowed_paths', 'thresholds', 'rollback', 'ledger', 'models', 'suppressions', 'scope', 'invariants', 'anti_evasion', 'contract_check', 'artifact', 'human_review'],
   suppression: ['ruleId', 'file', 'line', 'reason', 'expires'],
   targets: ['source', 'require_preexisting', 'ids', 'mode'],
-  tests: ['required', 'cmd', 'timeout_min', 'forbid_skipped', 'detect_weakened_tests', 'red_green_required', 'forbid_modify_existing_tests', 'forbidden_test_cmd_flags', 'selection', 'mutation'],
+  tests: ['required', 'cmd', 'timeout_min', 'forbid_skipped', 'detect_weakened_tests', 'red_green_required', 'forbid_modify_existing_tests', 'test_modification', 'forbidden_test_cmd_flags', 'selection', 'mutation'],
   selection: ['mode', 'rules', 'cmd_template', 'module_marker', 'fallback_cmd', 'max_cmds'],
   mutation: ['enabled', 'max_mutants', 'min_score', 'timeout_min', 'mode'],
   thresholds: ['max_new_critical', 'max_new_high', 'max_new_files', 'max_changed_lines', 'max_hunks', 'max_file_bytes'],
@@ -93,7 +95,7 @@ const ALLOWED_KEYS = {
 };
 const CHECK_MODES = ['enforce', 'advisory'];
 const HUMAN_REVIEW_MODES = ['auto', 'required', 'on_risk'];
-const DEFAULT_RISK_CHECKS = ['CONTRACT_CHANGED', 'BEHAVIOR_SIDE_EFFECT', 'EVASION_SUSPECTED', 'SECURITY_INVARIANT_REVIEW', 'RED_GREEN_COMPILE', 'ARTIFACT_ANOMALY'];
+const DEFAULT_RISK_CHECKS = ['CONTRACT_CHANGED', 'BEHAVIOR_SIDE_EFFECT', 'EVASION_SUSPECTED', 'SECURITY_INVARIANT_REVIEW', 'RED_GREEN_COMPILE', 'ARTIFACT_ANOMALY', 'TEST_MODIFIED'];
 function unknownKeys(obj, section) {
   return Object.keys(obj).filter(k => !ALLOWED_KEYS[section].includes(k)).map(k => section + '.' + k);
 }
@@ -147,6 +149,7 @@ function validatePolicy(p) {
     for (const k of ['required', 'forbid_skipped', 'detect_weakened_tests', 'red_green_required', 'forbid_modify_existing_tests']) {
       if (p.tests[k] != null && typeof p.tests[k] !== 'boolean') errors.push('tests.' + k + ' 必须是布尔值');
     }
+    if (p.tests.test_modification != null && !CHECK_MODES.includes(p.tests.test_modification)) errors.push('tests.test_modification 必须是 enforce/advisory');
     if (p.tests.forbidden_test_cmd_flags != null && (!Array.isArray(p.tests.forbidden_test_cmd_flags) || p.tests.forbidden_test_cmd_flags.some(x => typeof x !== 'string'))) errors.push('tests.forbidden_test_cmd_flags 必须是字符串数组');
     if (p.tests.selection != null) {
       if (!isObj(p.tests.selection)) errors.push('tests.selection 必须是对象');

@@ -1738,5 +1738,42 @@ ok('CLI findings check/to-manifest：合法 exit 0、非法 exit 3、输出规�
   ok('L6：CLI 对缺失 run 的审批 exit 3', cliReviewBad.status === 3, 'exit=' + cliReviewBad.status);
 }
 
+// ---------- 21) tests.test_modification：修改已有测试文件的 enforce|advisory 模式（合法重构走人审） ----------
+{
+  const tmodRepo = makeRepo('tmod', {
+    'src/main/java/demo/A.java': 'package demo;\npublic class A {}\n',
+    'src/test/java/demo/ATest.java': 'package demo;\npublic class ATest {\n  void t() { int x = 1; }\n}\n',
+  });
+  const tmodPatch = makePatch(tmodRepo, (repo) => {
+    writeFiles(repo, { 'src/test/java/demo/ATest.java': 'package demo;\npublic class ATest {\n  void t() { int x = 1; int y = 2; }\n}\n' });
+  });
+  const tmodFile = path.join(TMP, 'tmod.diff'); fs.writeFileSync(tmodFile, tmodPatch);
+  // 默认 enforce：保持原语义（硬阻断）
+  const tmodDefault = writePolicy('tmod-default.policy.json', { version: 1, targets: { mode: 'diff' }, tests: { required: false, cmd: null } });
+  const rTmDefault = runGate({ repo: tmodRepo, patch: tmodFile, policy: tmodDefault });
+  ok('L4：test_modification 默认 enforce → TEST_MODIFIED 硬阻断 exit 7',
+    rTmDefault.exitCode === EX.POLICY_VIOLATION && (rTmDefault.report.policy_checks.violations || []).some(v => v.code === 'TEST_MODIFIED'),
+    'exit=' + rTmDefault.exitCode + ' ' + JSON.stringify((rTmDefault.report.policy_checks.violations || []).map(v => v.code)));
+  // advisory + on_risk：不阻断，转 TEST_MODIFIED 风险触发 → exit 9 REVIEW
+  const tmodAdvRisk = writePolicy('tmod-adv-risk.policy.json', { version: 1, targets: { mode: 'diff' }, tests: { required: false, cmd: null, test_modification: 'advisory' }, human_review: { mode: 'on_risk', risk_checks: ['TEST_MODIFIED'] } });
+  const rTmAdvRisk = runGate({ repo: tmodRepo, patch: tmodFile, policy: tmodAdvRisk });
+  ok('L4：test_modification=advisory + on_risk → exit 9 REVIEW + TEST_MODIFIED trigger',
+    rTmAdvRisk.exitCode === EX.REVIEW_REQUIRED &&
+    (rTmAdvRisk.report.human_review.triggers || []).some(t => t.category === 'TEST_MODIFIED') &&
+    !(rTmAdvRisk.report.policy_checks.violations || []).some(v => v.code === 'TEST_MODIFIED'),
+    'exit=' + rTmAdvRisk.exitCode + ' ' + JSON.stringify(rTmAdvRisk.report.human_review));
+  // advisory + auto：风险仅记录，不拦截（与 contract_check advisory 语义一致）
+  const tmodAdvAuto = writePolicy('tmod-adv-auto.policy.json', { version: 1, targets: { mode: 'diff' }, tests: { required: false, cmd: null, test_modification: 'advisory' } });
+  const rTmAdvAuto = runGate({ repo: tmodRepo, patch: tmodFile, policy: tmodAdvAuto });
+  ok('L4：test_modification=advisory + auto → PASS exit 0（风险仅记录）',
+    rTmAdvAuto.exitCode === 0 && (rTmAdvAuto.report.change_integrity.tests_modified || []).length > 0,
+    'exit=' + rTmAdvAuto.exitCode + ' ' + JSON.stringify(rTmAdvAuto.report.change_integrity && rTmAdvAuto.report.change_integrity.tests_modified));
+  // policy 校验：非法模式被拒
+  const badTm = validatePolicy(Object.assign({}, DEFAULT_POLICY, { tests: Object.assign({}, DEFAULT_POLICY.tests, { test_modification: 'bogus' }) }));
+  ok('policy 校验：tests.test_modification 非法值被拒', badTm.some(e => /tests\.test_modification/.test(e)), JSON.stringify(badTm));
+  // 风险清单消费：默认 risk_checks 已包含 TEST_MODIFIED
+  ok('policy 默认：DEFAULT_RISK_CHECKS 含 TEST_MODIFIED', DEFAULT_POLICY.human_review.risk_checks.includes('TEST_MODIFIED'), JSON.stringify(DEFAULT_POLICY.human_review.risk_checks));
+}
+
 console.log('\n=== patchgate ' + pass + ' passed, ' + fail + ' failed ===');
 process.exit(fail ? 1 : 0);

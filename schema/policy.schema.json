@@ -179,6 +179,14 @@
         "forbid_modify_existing_tests": {
           "type": "boolean"
         },
+        "test_modification": {
+          "type": "string",
+          "enum": [
+            "enforce",
+            "advisory"
+          ],
+          "description": "修改已有测试文件：enforce=硬阻断（默认）；advisory=不阻断，记入人审风险清单 TEST_MODIFIED"
+        },
         "forbidden_test_cmd_flags": {
           "type": "array",
           "items": {

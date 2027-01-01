@@ -1,6 +1,6 @@
 {
   "name": "@kusajin/patchgate",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "PatchGate — model-independent AI patch verification gate; don't trust AI edits, trust verification results",
   "license": "MIT",
   "author": "kusajin",

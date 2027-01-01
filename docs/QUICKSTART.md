@@ -160,6 +160,15 @@ human_review:
     - SECURITY_INVARIANT_REVIEW  # 安全不变量 advisory 命中（CI-10）
     - RED_GREEN_COMPILE       # 红→绿回放遇编译失败（CI-08 口径收紧）
     - ARTIFACT_ANOMALY        # 超大文件等产物异常（CI-14）
+    - TEST_MODIFIED           # 修改已有测试文件（tests.test_modification=advisory 时进人审清单）
+```
+
+**修改已有测试文件的模式（`tests.test_modification`）：**
+
+```yaml
+tests:
+  test_modification: enforce   # enforce=硬阻断 TEST_MODIFIED exit 7（默认，防 AI 改测试作弊）
+                               # advisory=不阻断，记入人审风险清单 TEST_MODIFIED；配合 human_review.on_risk → exit 9 REVIEW，人审 approve 留痕放行
 ```
 
 审批留痕：`patchgate review approve|reject <ledger.jsonl> --run-id <id> --reason "..." --reviewer 名字`，写入与运行记录同一哈希链（支持 HMAC/Ed25519 签名）；`ledger list` 显示 `review=approve/reject/pending`；`ledger stats` 观测口径不受人审记录影响。

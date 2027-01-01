@@ -305,6 +305,10 @@ function runGate(opts = {}) {
       addRiskTriggers('SECURITY_INVARIANT_REVIEW', state.security_invariants.map(x => x.code + '@' + x.file));
     }
     addRiskTriggers('BEHAVIOR_SIDE_EFFECT', state.behavior_side_effects.map(x => x.code + '@' + x.file + (x.line ? ': ' + x.line : '')));
+    // tests.test_modification=advisory：修改已有测试文件不硬阻断，转人审风险信号（合法重构走 REVIEW→approve）
+    if (policy.tests && policy.tests.test_modification === 'advisory' && diffCheck.testsModified && diffCheck.testsModified.length) {
+      addRiskTriggers('TEST_MODIFIED', diffCheck.testsModified);
+    }
     const testCmdViolations = checkTestCmd(policy.tests.cmd, policy);
     emit('preflight', 'ok', 'base=' + baseCommit.slice(0, 10) + ' files=' + files.length);
 

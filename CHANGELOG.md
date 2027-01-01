@@ -7,6 +7,12 @@
 
 ## 2027-01-01
 
+### 0.1.1：`tests.test_modification: enforce|advisory`（修改已有测试文件的人审通道）
+- 背景：CFD 真实合并 PR（#8）暴露产品缺口——`TEST_MODIFIED` 在 `diff.js` 硬编码无条件违规、无策略开关，合法重构（夹具同步等 15 个测试文件）无法通过门禁。
+- 新增 `tests.test_modification: enforce|advisory`（默认 `enforce` 保持原语义）：`advisory` 时不产生 TEST_MODIFIED 违规，转为 `TEST_MODIFIED` 风险信号进人审清单；配合 `human_review: on_risk` → exit 9 REVIEW → `review approve` 留痕放行。与 `contract_check` 的 enforce/advisory 模式对称。
+- `DEFAULT_RISK_CHECKS` / 默认 `human_review.risk_checks` 加入 `TEST_MODIFIED`；schema/QUICKSTART/README 同步。
+- 测试：`patchgate.test.js` +5 条断言 → **209/0**。
+
 ### 补齐防乱改六层判定缺口 + L6 人工评审开关（ADR-021）
 - **CI-10 安全不变量**（`diff.js:scanSecurityInvariants`，`invariants` 默认 enforce）：删除鉴权注解（`@PreAuthorize/@Secured/@RolesAllowed` 等）、`@CrossOrigin("*")`、`csrf().disable()`、新增空 catch、MD5/SHA-1/DES/ECB 降级、`@SuppressWarnings` 压制安全告警 → `SECURITY_INVARIANT_WEAKENED` exit 7；advisory 只记录并进人审风险清单。
 - **CI-11 反规避**（`gate.js` 新增 `anti_evasion` 阶段，默认 advisory）：换规则集（noEnhance）独立复扫 + 字符串拆分/压制注解启发式 → `EVASION_SUSPECTED`；enforce 可升级 exit 7。

@@ -259,7 +259,7 @@ node test/run.js
 5. **许可证与分发**：MIT（见 [`LICENSE`](LICENSE)，ADR-018）；版本 `0.1.0`（ADR-020，SemVer 2.0.0，命令/退出码/报告 schema 冻结后发 `1.0.0`）。npm 包名为 **`@kusajin/patchgate`**（无作用域名 `patchgate` 已被无关项目占用，见 ADR-020），`npm i -g @kusajin/patchgate` 或 `npx -y @kusajin/patchgate`；`bin` 暴露命令 `patchgate`。npm 已于 2027-01-01 正式发布（CI 通道 + NPM_TOKEN secret + `--provenance` 签名，dist-tags latest=0.1.0）。
 6. **测试命令安全边界**：policy 白名单与禁改测试 → 生产接入强制独立 CI job、无长期 secret → Linux 可选 `bwrap`/gVisor 沙箱；容器共享内核不是安全边界，Windows/macOS 为降级模式（ADR-020）。
 7. **防乱改六层判定（PRD §20）已实现 L1/L2/L4 全量与 L3/L5 核心**：CI-10 安全不变量（删鉴权注解/CORS 通配/CSRF 关闭/空 catch/加密降级/压制注解）、CI-11 反规避（换规则复扫 + 字符串拆分/压制启发式）、CI-05 公共契约对比（复用 `src/apisig.js` 的 base/候选双 worktree 签名 diff）、CI-12 行为副作用信号、CI-14 symlink/超大文件。**注意：L1–L6 是本 PRD 自定义的内部检查分层，不是业界标准**；对外表述请映射到 OWASP ASVS 5.0（L1–L3 验证要求）、OWASP SAMM（0–3 + AI 辅助开发指引）、OWASP DSOVS（0–3）与 SLSA Build L0–L3（见 ADR-021）。
-8. **人工评审开关（L6）**：`human_review.mode: auto|required|on_risk`；`required`/`on_risk` 命中时机械检查通过仍返回 **exit 9 REVIEW**，CI composite action 放行并在 PR 评论标注"需人工评审"；审批用 `patchgate review approve|reject <台账> --run-id <id>` 写入同一哈希链台账留痕。
+8. **人工评审开关（L6）**：`human_review.mode: auto|required|on_risk`；`required`/`on_risk` 命中时机械检查通过仍返回 **exit 9 REVIEW**，CI composite action 放行并在 PR 评论标注"需人工评审"；审批用 `patchgate review approve|reject <台账> --run-id <id>` 写入同一哈希链台账留痕。配套 `tests.test_modification: enforce|advisory`（默认 enforce）：合法修改已有测试文件（夹具同步等）设 `advisory` 后不再硬阻断，转 `TEST_MODIFIED` 风险信号走 REVIEW→approve。
 
 ---
 

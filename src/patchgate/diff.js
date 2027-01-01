@@ -209,7 +209,7 @@ function checkDiff(diffText, policy) {
   if (res.forbidden.length) res.violations.push({ code: 'FORBIDDEN_PATH', msg: '改动命中禁止路径: ' + res.forbidden.join(', ') });
   if (res.disabledTests.length) res.violations.push({ code: 'TEST_DISABLED', msg: '新增禁用/跳过测试: ' + [...new Set(res.disabledTests.map(x => x.file))].join(', ') });
   if (res.testsDeleted.length) res.violations.push({ code: 'TEST_DELETED', msg: '删除测试文件: ' + res.testsDeleted.join(', ') });
-  if (res.testsModified.length) res.violations.push({ code: 'TEST_MODIFIED', msg: '修改已有测试文件: ' + res.testsModified.join(', ') });
+  if (res.testsModified.length && (!policy.tests || policy.tests.test_modification !== 'advisory')) res.violations.push({ code: 'TEST_MODIFIED', msg: '修改已有测试文件: ' + res.testsModified.join(', ') });
   if (res.assertionsWeakened.length) res.violations.push({ code: 'ASSERTIONS_WEAKENED', msg: '测试断言减少/弱化: ' + res.assertionsWeakened.map(x => x.file).join(', ') });
   if (res.binaryFiles.length) res.violations.push({ code: 'BINARY_FILE', msg: '包含二进制文件: ' + res.binaryFiles.join(', ') });
   if (total > 0 && res.noiseRatio >= 1) res.violations.push({ code: 'FORMATTING_ONLY', msg: '改动全部为空白/注释，无实质变更' });
