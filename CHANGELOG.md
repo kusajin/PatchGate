@@ -19,6 +19,13 @@
 - 文档同步：README 使用约定、QUICKSTART（退出码 9 + human_review 配置 + 新检查）、ARCHITECTURE（阶段流/退出码）、DECISIONS ADR-021；`schema/policy.schema.json` 新增 scope/invariants/anti_evasion/contract_check/artifact/human_review 与 max_hunks/max_file_bytes。
 - 测试：`test/patchgate.test.js` 新增 23 条断言 → **204/0**；修复 contract_check 在已提交 worktree 内自比较导致永远检不出变更的真 bug（改用临时 base worktree 对比）。
 
+### npm 正式发布 + CFD 真实仓首次接入
+- **`@kusajin/patchgate@0.1.0` 发布到 npm**（CI 通道：`NPM_TOKEN` secret + tag 触发 + `--provenance` 签名；首次 403 为 token 未勾 bypass-2FA，npm 要求发布必须 2FA/bypass-2FA token，重新生成后成功）。安装：`npm i -g @kusajin/patchgate`。
+- 修复 `test/ratch3.test.js` 日期轮转 flake（到期锚点写死 2027-01-01/2027-03-28，跨日后「未过期」前提失效；改为 now+2d/now+30d 动态取值；种子仓同款测试同步修复）。
+- **CFD 真实仓接入验证（PR #6，4 轮远端）**：composite action 引用路径 → 存量租户夹具债（对方 PR #5 已合并）→ **门禁抓出 git 自动合并引入的编译错误**（真实 mvn test 当场拦截）→ `tests PASS`（43 条 auto 选测命令）只剩真实债。全链路（merge-base 补丁 → composite action → 扫描/契约/反规避 → auto 选测 → PR 评论/commit status/artifact/台账）跑通，本地与远端结果逐项一致。
+- 接入要点沉淀进 README「真实仓接入案例」：子目录仓库补丁必须仓库根相对路径；`uses:` 指向含 action.yml 的目录；GITHUB_TOKEN read-only 仓库需显式 `permissions: pull-requests: write`；Maven 多模块 `cmd_template` 必带 `-am` + `-Dsurefire.failIfNoSpecifiedTests=false`；`max_cmds` 大分支实测调优（8→12）。
+- L6 人审通道端到端演练：exit 9 REVIEW → `review approve` → 哈希链 `ledger verify` 2 记录全签名通过。
+
 ## 2026-12-31
 
 ### 业界成熟方案对照与最小决策包（ADR-020）

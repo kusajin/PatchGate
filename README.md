@@ -256,12 +256,31 @@ node test/run.js
 2. **防假绿语义与旧 `verify` 不同**：目标 finding 在补丁前必须真实存在且处于阻断状态，否则 `INVALID_TARGET(5)`；不提供 `--no-test` 绕过；检测 `@Disabled`/断言弱化/测试删改；失败后隔离 worktree 必须清理干净。
 3. **fail-closed**：外部扫描器失败/超时、测试命令不可用、未覆盖的动态选测文件、verify 缺签名材料（启用 `--require-signatures` 时）都按失败处理，绝不视为"无发现/通过"。
 4. **扫描层边界**：内置 `scan`/`classify`/`enhance` 作为默认 adapter；`fixer`/`sqlrewrite` 仅冻结保留参考，PatchGate 本身不负责修代码；主力检测可接 Semgrep/Gitleaks/Trivy/OSV。
-5. **许可证与分发**：MIT（见 [`LICENSE`](LICENSE)，ADR-018）；版本 `0.1.0`（ADR-020，SemVer 2.0.0，命令/退出码/报告 schema 冻结后发 `1.0.0`）。npm 包名为 **`@kusajin/patchgate`**（无作用域名 `patchgate` 已被无关项目占用，见 ADR-020），`npm i -g @kusajin/patchgate` 或 `npx -y @kusajin/patchgate`；`bin` 暴露命令 `patchgate`。首次 publish 待维护者 `npm login` 或在仓库配置 `NPM_TOKEN` 后打 `v0.1.0` tag 触发 `.github/workflows/publish.yml`。
+5. **许可证与分发**：MIT（见 [`LICENSE`](LICENSE)，ADR-018）；版本 `0.1.0`（ADR-020，SemVer 2.0.0，命令/退出码/报告 schema 冻结后发 `1.0.0`）。npm 包名为 **`@kusajin/patchgate`**（无作用域名 `patchgate` 已被无关项目占用，见 ADR-020），`npm i -g @kusajin/patchgate` 或 `npx -y @kusajin/patchgate`；`bin` 暴露命令 `patchgate`。npm 已于 2027-01-01 正式发布（CI 通道 + NPM_TOKEN secret + `--provenance` 签名，dist-tags latest=0.1.0）。
 6. **测试命令安全边界**：policy 白名单与禁改测试 → 生产接入强制独立 CI job、无长期 secret → Linux 可选 `bwrap`/gVisor 沙箱；容器共享内核不是安全边界，Windows/macOS 为降级模式（ADR-020）。
 7. **防乱改六层判定（PRD §20）已实现 L1/L2/L4 全量与 L3/L5 核心**：CI-10 安全不变量（删鉴权注解/CORS 通配/CSRF 关闭/空 catch/加密降级/压制注解）、CI-11 反规避（换规则复扫 + 字符串拆分/压制启发式）、CI-05 公共契约对比（复用 `src/apisig.js` 的 base/候选双 worktree 签名 diff）、CI-12 行为副作用信号、CI-14 symlink/超大文件。**注意：L1–L6 是本 PRD 自定义的内部检查分层，不是业界标准**；对外表述请映射到 OWASP ASVS 5.0（L1–L3 验证要求）、OWASP SAMM（0–3 + AI 辅助开发指引）、OWASP DSOVS（0–3）与 SLSA Build L0–L3（见 ADR-021）。
 8. **人工评审开关（L6）**：`human_review.mode: auto|required|on_risk`；`required`/`on_risk` 命中时机械检查通过仍返回 **exit 9 REVIEW**，CI composite action 放行并在 PR 评论标注"需人工评审"；审批用 `patchgate review approve|reject <台账> --run-id <id>` 写入同一哈希链台账留痕。
 
 ---
+
+## 真实仓接入案例（CFD，2027-01-01）
+
+Java/Maven 多模块仓（38 模块）以「独立发布物」方式接入（ADR-017/020：不 vendoring，直接引用 `kusajin/PatchGate/ci/github-actions@main` composite action）。首次接入 4 轮远端验证记录：
+
+| 轮次 | 门禁抓到的问题 | 性质 |
+|---|---|---|
+| 1 | composite action `uses:` 路径错（必须指向含 action.yml 的**目录**） | 接入方基础设施 |
+| 2 | 存量债：租户测试夹具 4 errors（fresh runner 下基线测试不过）+ 真实债：契约变更×3 / `EMPTY_CATCH_ADDED`×2 / `TEST_MODIFIED`×15 | 基线未修复 |
+| 3 | **合并引入的编译错误**：git 自动合并产生语义冲突（同方法内重复变量声明），门禁真实 `mvn test` 编译当场拦下 | AI 解冲突引入 |
+| 4 | `tests PASS`（43 条 auto 选测命令全绿），FAIL 只剩真实债 | ✅ 验证目标达成 |
+
+接入要点（踩坑实录，复用者直接抄）：
+
+1. **子目录仓库路径契约**：`--repo <子目录>` 时补丁必须用**仓库根相对路径**（带 `backend/` 前缀）——gate 的 `git apply` 在整仓 worktree 根执行；路径给错会 fail-closed `PATCH_FAILED(7)`，不会假绿。
+2. **PR 触发补丁生成**：`git diff $(git merge-base origin/<base> HEAD) -- backend > patchgate.patch`，merge-base sha 同时传给 `base` 输入。
+3. **GITHUB_TOKEN 权限**：仓库默认 token 为 read-only 时，workflow 必须显式声明 `permissions: { pull-requests: write, issues: write }`，否则 PR 评论/commit status 静默失败。
+4. **auto 选测参数**（Maven 多模块实测教训）：`cmd_template` 必须带 `-am`（fresh 环境缺同仓 SNAPSHOT）与 `-Dsurefire.failIfNoSpecifiedTests=false`；大特性分支 `max_cmds` 建议从 8 起步按实测调（本次 43 条）。
+5. **L6 人审实测**：机械检查全过 + 线程池副作用信号 → exit 9 REVIEW → `patchgate review approve` → 哈希链台账 `verify` 通过。
 
 ## 下一步
 
