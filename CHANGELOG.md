@@ -7,6 +7,12 @@
 
 ## 2027-01-01
 
+### 0.1.2：修复 secret-entropy 对英文报错文案的误报（A3）
+- 背景：CFD 真实仓中 `secret-entropy` 启发式把英文报错前缀（如 `"Invalid cfd.binlog configuration: "`、`"invalid schemaVersion: "`）判为 CRITICAL 高熵密钥，需靠 2 条带过期日的 `suppressions` 兜底。
+- 根因：`src/enhance.js:_isNaturalLang` 要求 ≥3 个词段、且单词最长 12 字符，导致 2 词短报错与含 13 字符词 `configuration` 的文案漏过过滤。
+- 修复：放宽为 ≥2 个纯字母词段（允许长词/camelCase）、字典字母占比 ≥0.8、必须含空白；真随机串（无空白，如 `qaz7ZR3!pvLm9x@2wY`）仍检出。实测 CFD backend：目标文件误报 8+→0，总 findings 95→55、阻断 82→20。
+- 测试：`test/enh.test.js` 新增 T-FP-43（含真随机串保底断言）→ **46/0**，CFD 可移除 2 条临时 suppressions（原 expires 2027-04-01）。
+
 ### 0.1.1：`tests.test_modification: enforce|advisory`（修改已有测试文件的人审通道）
 - 背景：CFD 真实合并 PR（#8）暴露产品缺口——`TEST_MODIFIED` 在 `diff.js` 硬编码无条件违规、无策略开关，合法重构（夹具同步等 15 个测试文件）无法通过门禁。
 - 新增 `tests.test_modification: enforce|advisory`（默认 `enforce` 保持原语义）：`advisory` 时不产生 TEST_MODIFIED 违规，转为 `TEST_MODIFIED` 风险信号进人审清单；配合 `human_review: on_risk` → exit 9 REVIEW → `review approve` 留痕放行。与 `contract_check` 的 enforce/advisory 模式对称。

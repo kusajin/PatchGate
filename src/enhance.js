@@ -13,12 +13,14 @@ function _isDottedIdent(s){ return /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)+$/.tes
 function _isUpperSnake(s){ return /^[A-Z_][A-Z0-9_]*$/.test(s) && s.includes('_'); }    // 枚举常量 APPLICATION_JSON_UTF8
 function _isVersion(s){ return /\d+\.\d+/.test(s) && /(SNAPSHOT|RELEASE|RC|BETA|ALPHA|FINAL|GA|preview|build|rev|\.d{4,})/i.test(s); }
 function _isNaturalLang(s){
-  // 全是字典式小写英文词（长度≥3）占比过半 → 自然语言句子，不是密钥
+  // 字典式英文词（允许 camelCase、长词如 configuration）占比高且含空白 → 自然语言/报错文案，不是密钥
+  // 至少 2 个纯字母词段：覆盖 "invalid schemaVersion: "、"Invalid cfd.binlog configuration: " 等 2~3 词报错前缀
+  if(!/\s/.test(s))return false;
   const segs=s.toLowerCase().split(/[^a-z]+/).filter(Boolean);
-  if(segs.length<3)return false;
+  if(segs.length<2)return false;
   let dictLen=0,total=0;
-  for(const w of segs){ total+=w.length; if(w.length>=3 && /^[a-z]{3,12}$/.test(w)) dictLen+=w.length; }
-  return total>0 && dictLen/total>0.6 && segs.length>=3;
+  for(const w of segs){ total+=w.length; if(/^[a-z]{3,}$/.test(w)) dictLen+=w.length; }
+  return total>0 && dictLen/total>=0.8;
 }
 function _isCss(s){ return /[#{}]/.test(s) && /(linear-gradient|radial-gradient|rgba?\(|hsla?\(|\bpx\b|\bdeg\b|\bem\b|\brem\b|\bvw\b|\bvh\b|!important|transparent|solid|dashed)/i.test(s); }
 function _isResourcePath(s){ const segs=s.split('/').filter(Boolean); return s.startsWith('/')&&segs.length>=2 || segs.length>=3 && /\.\w{2,5}$/.test(s); }

@@ -80,4 +80,9 @@ ok('T-FP-42 中文自然语言/占位符不报',
   HE('基线被改动且无 CODEOWNERS 审批（新增指纹/次数变多/到期推后）→ exit 30')===0 &&
   HE('containerAvailable:false → v0.2 autofix 顺延，v0.1 只读继续')===0 &&
   HE('不要反序列化不可信数据；用白名单 ObjectInputFilter 或改用 JSON。')===0, '');
+ok('T-FP-43 英文报错文案前缀不报（CFD 真实仓 secret-entropy 误报）',
+  HE('Invalid cfd.binlog configuration: ')===0 &&
+  HE('invalid schemaVersion: ')===0 &&
+  HE('Invalid configuration: ')===0 &&
+  HE('qaz7ZR3!pvLm9x@2wY')===1, '');
 console.log(`=== enh ${P} passed, ${F} failed ===`);process.exit(F?1:0);
