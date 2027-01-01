@@ -281,6 +281,7 @@ Java/Maven 多模块仓（38 模块）以「独立发布物」方式接入（ADR
 3. **GITHUB_TOKEN 权限**：仓库默认 token 为 read-only 时，workflow 必须显式声明 `permissions: { pull-requests: write, issues: write, statuses: write }`，否则 PR 评论 / commit status 静默失败（`gh api .../statuses` 缺 `statuses: write` 会 403，被 `|| true` 吞掉）。
 4. **auto 选测参数**（Maven 多模块实测教训）：`cmd_template` 必须带 `-am`（fresh 环境缺同仓 SNAPSHOT）与 `-Dsurefire.failIfNoSpecifiedTests=false`；大特性分支 `max_cmds` 建议从 8 起步按实测调（本次 43 条）。
 5. **L6 人审实测**：机械检查全过 + 线程池副作用信号 → exit 9 REVIEW → `patchgate review approve` → 哈希链台账 `verify` 通过。
+6. **台账持久化（单一连续哈希链）**：把台账写进专门分支（如 `patchgate-ledger`）的 `ledger.jsonl`——workflow 先 `checkout` 该分支到子目录，composite action 传 `ledger: .patchgate-ledger/ledger.jsonl`（gate 读文件尾记录续链 seq/prev_sha256），运行后 bot 提交推送回分支（含 rebase 重试）；`permissions` 需 `contents: write`。`ledger verify/observe` 对单链台账直接可用；人工审批也在该分支台账上 `review approve` 后推送，进同一链。
 
 ## 下一步
 
